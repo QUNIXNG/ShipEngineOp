@@ -66,37 +66,27 @@ namespace ShipEngineOptimization
 
         public void CalcTotalWeightAndTwrFromDv(float dv, float payload)
         {
-            allPtsX = new float[engQtyNet.Length];
-            allPtsTotalWeight = new float[engQtyNet.Length];
-
-            allPtsTotalWeight = engQtyNet
-                .Select(qty => (payload + (float)qty * effctiveWeight) * (1 + wdr / ((wdr - 1) / (Mathf.Exp(dv / (SEO_Main.standardGravity * realIsp)) - 1) - 1)))
-                .ToArray();
-            //float a = (payload + (float)engQty * effctiveWeight) * (1 + wdr / ((wdr - 1) / (Mathf.Exp(dv / (SEO_CommonFunctions.standardGravity * realIsp)) - 1) - 1));
-
-            //return totalWeightNet;
-
-            for (int i = 0; i < engQtyNet.Length; i++)
-            {
-                allPtsX[i] = engQtyNet[i] * realThrust / (allPtsTotalWeight[i] * surfaceGravity);
-            }
+            CalculatePoints(payload, dv, 0f, false);
         }
 
         public void CalcTotalWeightAndDvFromTwr(float twr, float payload)
         {
-            allPtsX = new float[engQtyNet.Length];
-            allPtsTotalWeight = new float[engQtyNet.Length];
-
-            allPtsTotalWeight = engQtyNet
-                .Select(qty => ((qty * realThrust) / (surfaceGravity * twr)))
-                .ToArray();
-            for (int i = 0; i < engQtyNet.Length; i++)
-            {
-                float a = (allPtsTotalWeight[i] - payload - engQtyNet[i] * effctiveWeight) * (1 - 1 / wdr);
-                allPtsX[i] = realIsp * SEO_Main.standardGravity * Mathf.Log(1 / (1 - a / allPtsTotalWeight[i]));
-            }
+            CalculatePoints(payload, 0f, twr, true);
         }
 
+        private void CalculatePoints(float payload, float dv, float twr, bool lockTwr)
+        {
+            allPtsX = new float[engQtyNet.Length];
+            allPtsTotalWeight = new float[engQtyNet.Length];
+            for (int i = 0; i < engQtyNet.Length; i++)
+            {
+                if (engQtyNet[i] < 1) continue;
+                var point = StageMath.Solve(payload, effctiveWeight, realThrust, SEO_Main.standardGravity * realIsp,
+                    wdr, surfaceGravity, dv, twr, lockTwr, false, fixedQty: engQtyNet[i]);
+                allPtsTotalWeight[i] = point.Wet;
+                allPtsX[i] = lockTwr ? point.Dv : point.Twr;
+            }
+        }
         public float GetOptimalTwr()
         {
             float c = 1 / (2 * (Mathf.Sqrt(wdr) + 1));

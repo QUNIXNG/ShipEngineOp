@@ -56,13 +56,13 @@ namespace ShipEngineOptimization
             public int Evaluations { get; private set; }
             public bool Finished { get; private set; }
             public bool Cancelled { get; private set; }
+            public bool HasValidResult { get { return hasValidResult; } }
 
             public float[] Best
             {
                 get
                 {
-                    if (best == null) return Clone(originalAllocation);
-                    return Normalize(best, totalDv, stageCount);
+                    return Clone(hasValidResult ? best : originalAllocation);
                 }
             }
 
@@ -98,9 +98,8 @@ namespace ShipEngineOptimization
                 this.seeds = new List<float[]>(CreateInitialCandidates(originalAllocation, stageCount, totalDv));
                 this.seedCount = seeds.Count;
 
-                best = Clone(originalAllocation);
-
-                if (stageCount <= 1 || totalDv <= 0f)
+                if (stageCount <= 1 || !(totalDv >= MinStageDv * stageCount) || float.IsInfinity(totalDv)
+                    || originalAllocation.Any(value => value < 0f))
                 {
                     Finished = true;
                     return;
@@ -111,6 +110,8 @@ namespace ShipEngineOptimization
 
             public void Cancel()
             {
+                Apply(optimizingStages, originalAllocation);
+                hasValidResult = false;
                 Cancelled = true;
                 Finished = true;
             }
@@ -146,10 +147,7 @@ namespace ShipEngineOptimization
                 if (seedIndex >= seedCount)
                 {
                     Finished = true;
-                    if (!hasValidResult)
-                    {
-                        Apply(optimizingStages, originalAllocation);
-                    }
+                    Apply(optimizingStages, hasValidResult ? best : originalAllocation);
                     return;
                 }
 
@@ -176,13 +174,7 @@ namespace ShipEngineOptimization
             {
                 int pair = pairIndex;
 
-                float otherSum = 0f;
-                for (int i = 0; i < stageCount; i++)
-                {
-                    if (i != pair && i != pair + 1) otherSum += current[i];
-                }
-
-                float pairTotal = totalDv - otherSum;
+                float pairTotal = current[pair] + current[pair + 1];
                 if (pairTotal <= 2f * MinStageDv) return;
 
                 float lower = MinStageDv;
@@ -223,7 +215,7 @@ namespace ShipEngineOptimization
                 if (bestPairWeight < currentWeight - WeightImprovement)
                 {
                     current[pair] = bestPair;
-                    current[pair + 1] = pairTotal - bestPair;
+                    current[pair + 1] = Math.Max(MinStageDv, pairTotal - bestPair);
                     currentWeight = bestPairWeight;
                     sweepImproved = true;
                 }
@@ -232,12 +224,6 @@ namespace ShipEngineOptimization
                     EvaluateAllocation(current);
                 }
 
-                if (currentWeight < bestWeight)
-                {
-                    bestWeight = currentWeight;
-                    best = Clone(current);
-                    hasValidResult = true;
-                }
             }
 
             private float EvaluatePairMember(int pair, float pairTotal, float firstStageDv)
@@ -246,7 +232,7 @@ namespace ShipEngineOptimization
                 float savedRight = current[pair + 1];
 
                 current[pair] = Clamp(firstStageDv, MinStageDv, pairTotal - MinStageDv);
-                current[pair + 1] = pairTotal - current[pair];
+                current[pair + 1] = Math.Max(MinStageDv, pairTotal - current[pair]);
 
                 float weight = EvaluateAllocation(current);
 
@@ -268,7 +254,14 @@ namespace ShipEngineOptimization
                 Apply(optimizingStages, allocation);
                 Evaluations++;
                 float weight = evaluate(optimizingStages);
+                if (float.IsNaN(weight) || float.IsInfinity(weight)) weight = float.MaxValue;
                 objectiveCache[key] = weight;
+                if (weight < bestWeight)
+                {
+                    bestWeight = weight;
+                    best = Clone(allocation);
+                    hasValidResult = true;
+                }
                 return weight;
             }
         }
@@ -300,11 +293,11 @@ namespace ShipEngineOptimization
 
         private static ulong AllocationKey(float[] allocation)
         {
-            // FNV-1a over the millimetre-quantized allocation: no allocations, no formatting costs.
+            // FNV-1a over the float hashes, without rounding near engine-count boundaries.
             ulong hash = 14695981039346656037UL;
             for (int i = 0; i < allocation.Length; i++)
             {
-                hash ^= (ulong)(int)(allocation[i] * 1000f + 0.5f);
+                hash ^= (uint)allocation[i].GetHashCode();
                 hash *= 1099511628211UL;
             }
             return hash;
@@ -325,28 +318,27 @@ namespace ShipEngineOptimization
 
         private static float[] Normalize(float[] input, float totalDv, int count)
         {
-            float[] result = new float[count];
-            float sum = 0f;
+            // Reserve each minimum before scaling. Put rounding residue on the largest
+            // component, not necessarily the last (which may already be at its floor).
+            double remaining = (double)totalDv - count * MinStageDv;
+            double excess = 0;
+            int largest = 0;
             for (int i = 0; i < count; i++)
             {
-                result[i] = Clamp(input[i], MinStageDv, totalDv);
-                sum += result[i];
+                excess += Math.Max(0, input[i] - MinStageDv);
+                if (input[i] > input[largest]) largest = i;
             }
 
-            if (sum <= 0f)
+            float[] result = new float[count];
+            double residue = totalDv;
+            for (int i = 0; i < count; i++)
             {
-                float equal = totalDv / count;
-                for (int i = 0; i < count; i++) result[i] = equal;
-                return result;
+                if (i == largest) continue;
+                double share = excess > 0 ? Math.Max(0, input[i] - MinStageDv) / excess : 1d / count;
+                result[i] = (float)(MinStageDv + remaining * share);
+                residue -= result[i];
             }
-
-            float scale = totalDv / sum;
-            for (int i = 0; i < count; i++) result[i] *= scale;
-
-            float adjusted = 0f;
-            for (int i = 0; i < count - 1; i++) adjusted += result[i];
-            result[count - 1] = Math.Max(MinStageDv, totalDv - adjusted);
-
+            result[largest] = (float)Math.Max(MinStageDv, residue);
             return result;
         }
 

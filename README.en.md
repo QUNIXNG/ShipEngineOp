@@ -5,7 +5,7 @@ A Kerbal Space Program 1.12.5 editor mod: given the payload, a target Δv, and a
 ```
 In-game name: Ship Engine Optimization
 Install as:   GameData/StagingEngineConfig
-Assembly:     StagingEngineConfig.dll (v2.0.2)
+Assembly:     StagingEngineConfig.dll (2.1.0.0)
 ```
 
 A fork of [BComFly/ShipEngineOp](https://github.com/BComFly/ShipEngineOp): on top of 2.0.2 it replaces the automatic staging algorithm, fixes the per-stage mass model, and adds calculation caches.
@@ -22,43 +22,35 @@ A fork of [BComFly/ShipEngineOp](https://github.com/BComFly/ShipEngineOp): on to
 - **Body and atmosphere** — switch target body and atmospheric conditions; TWR uses the matching gravity.
 - **Career filtering** — only parts unlocked in R&D are considered.
 - **Engine blacklist** — exclude engines from automatic selection.
-- **Read the current craft** — pull stage count, per-stage Δv / TWR / mass and the payload straight from the editor.
-- **Per-stage comparison table** — each row shows "current → optimised", with the total vessel mass change at the bottom.
-- **Vacuum / atmospheric per stage** — each stage chooses vacuum Isp or sea-level TWR independently.
-- **TWR lock** — pin a stage's own TWR target so the global "per-stage TWR" switch does not unify it.
+- **Read Current Vessel** — read active stage numbers, vacuum Δv, TWR and mass, estimate payload, then optimise automatically.
+- **Compare plans** — preview engines, Δv, TWR, mass and estimated savings. Applying a plan updates the calculator only.
+- **Preserve stages** — the active stage count stays fixed by default. Select "Allow fewer active stages" to compare simpler plans.
 - **Fuel mass-ratio config** — wet/dry ratios per propellant live in a config file.
 
 ## Install
 
-1. Close the game.
-2. Copy the `StagingEngineConfig` folder into `Kerbal Space Program/GameData/`.
-3. Start the game, enter the VAB or SPH, and click the mod icon (`SEO_appIcon`) in the right toolbar.
+1. Download **ShipEngineOp-2.1.0.zip** from [v2.1.0](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.1.0), not a source archive.
+2. Quit KSP. When upgrading, move the old `GameData/StagingEngineConfig` outside the game folder to avoid stale language files. Keep any custom propellant settings.
+3. Merge the archive's `GameData` folder into the KSP root. Check for `GameData/StagingEngineConfig/StagingEngineConfig.dll`.
+4. Start KSP and open the staging window in the VAB or SPH.
 
 No hard dependency. With **RealFuels** / **SolverEngines** installed, the matching engine configurations are supported; without them those branches stay off.
 
-## Usage notes
+## Quick start
 
-- "Limit dv" and "Limit TWR" are mutually exclusive: the first hits Δv exactly and lets TWR float, the second does the opposite.
-- **Automatic staging optimisation** only works in "Limit dv" mode and unifies the selected stages' TWR target and atmospheric condition to the lowest-numbered stage. Do not use it for planning when stages run under different conditions.
-- Optimisation **actively removes stages** to find a cheaper plan. If you dislike the result, edit it by hand or blacklist engines.
+1. Wait for the editor to finish calculating Δv. Click "Read Current Vessel". A successful read starts optimisation automatically.
+2. Check the payload, selected stages and total Δv. After editing inputs, click "Optimize Staging". "Use current craft" updates only the vacuum Δv target, without reimporting stages.
+3. If a lighter plan is available, compare stages and estimated savings before clicking "Apply plan". The editor craft stays unchanged; make any part changes yourself.
+
+- No lighter plan and no feasible plan are different outcomes. Check the status message before changing targets or relaxing limits.
 - Stage splitting ignores decoupler mass. For a closer estimate: split first, enter the decoupler mass as "extra stage mass", then optimise again.
 
 ## Reading the craft
 
-"Read the current craft" uses the game's own `VesselDeltaV`, so nothing is typed by hand:
-
-- **Payload mass** — every part above the top engine's tank (capsule, chutes, science, service module), measured by `MeasurePayloadMass`; the "load from editor" button uses the same routine, so the two numbers always agree.
-- **Per-stage data** — vacuum Δv, sea-level Δv, TWR, vessel mass at ignition, and that stage's engines.
-- **Comparison table** — ordered top of the rocket first, each row `stage | Δv | TWR | mass | engines`, cells written as `current → optimised`.
-
-Per-stage switches:
-
-| Switch | Effect |
-|---|---|
-| Vacuum / atmosphere | Compute with vacuum Isp or sea-level TWR; blue = vacuum, amber = atmosphere |
-| Lock | Keep this stage's own TWR target; with the global "per-stage TWR" switch off, only locked stages are exempt from unification |
-
-A "target total Δv" box redistributes the whole vessel's Δv against whatever you type; "use current craft Δv" adopts the measured value.
+- **Stages:** The reader uses `VesselDeltaV.OperatingStageInfo` and keeps powered stages with positive vacuum Δv. Stage numbers match the game and may skip numbers, e.g. 0, 3, 5.
+- **Payload:** Estimated from the upper engine and tank connections. If detection fails, the existing input stays in place. Check complex designs manually.
+- **Comparison:** The table aligns each preview with the original stages. Savings are the mass of the craft at import minus the estimated plan mass, not a prediction of flight performance.
+- **Constraints:** Enter a stage Δv or TWR target manually to lock it. The engine count limit is a maximum, not an exact count.
 
 Candidate filter:
 
@@ -66,7 +58,7 @@ Candidate filter:
 - air-breathing engines are excluded (`IntakeAir` — no thrust in vacuum);
 - engines that can only be radially attached, with no stack node, are excluded (`attachRules.allowStack = false`, e.g. Mk-55, Twitch).
 
-Every stage gets at least **30 m/s**, so the optimiser cannot turn a stage into dead weight flying a few metres per second.
+Each retained stage participating in redistribution gets at least **30 m/s**.
 
 ## Configuration
 
@@ -85,34 +77,14 @@ SECODEFAULTMR
 
 ## Localisation
 
-`Localization/` ships `en-us.cfg`, `zh-cn.cfg`, and `ru.cfg` — 104 `#LOC_SHIPENGOP_*` entries. A new language is a copy of one file with the same keys translated.
+`Localization/` ships the English and Simplified Chinese UI files: `en-us.cfg` and `zh-cn.cfg`. Their localization keys are kept in sync.
 
 ## What this fork changes
 
-**`0b628fe` — read the craft and fix the per-stage mass model**
-
-- New `SEO_ShipReader.cs`: reuse the game's `VesselDeltaV` instead of estimating Δv independently.
-- The mass recursion becomes the rocket-equation form `W = (P+E)·R·(1−a) / (1−R·a)` with `a = 1/(wet-dry ratio − 1)` and `R = exp(Δv/(g0·Isp))`, rejecting physically impossible configurations where `R·a ≥ 1`.
-- The payload chain is solved bottom-up: the top stage's payload is measured from the craft, lower stages inherit the stage above, the top stage is no longer overwritten by the chain, and explosive values are refused outright (above 1,000,000 t the plan is infeasible).
-- Candidate pool excludes solid, air-breathing, and radial-only engines; each stage gets a 30 m/s floor.
-- Per-stage vacuum/atmosphere switching, TWR lock, the comparison table, and the target total Δv box.
-
-**`c519530` — replace random PSO with a deterministic optimiser**
-
-Upstream 2.0.2 allocates Δv with a random particle swarm (50 particles × up to 1000 iterations): the same craft can yield different plans, and a single run may take tens of thousands of objective evaluations. This fork instead:
-
-- **Deterministic search** from four starting plans (current / uniform / increasing / decreasing), pairwise golden-section line searches plus repeated sweeps until no improvement — same input, same output.
-- **Objective cache** keyed by the allocation vector.
-- **Engine data cache** for part lookups, atmospheric pressure, and per-engine Isp/thrust.
-- **PSO kept as a fallback**: if the new optimiser throws, the original runs, so the feature never dies from an algorithm bug.
-- Fixed the final stage's Δv going negative — clamped and re-settled.
-
-Offline tests (synthetic objectives, 2–8 stages) need 72–7,030 evaluations, an order of magnitude below the ~50,000 worst case; more stages, bigger gain.
-
-**`372b9cb` — number stages like the game and drop stale results**
-
-- Stage numbers follow the game's real stage indices (`VesselDeltaV.WorkingStageInfo.stage`, which skips numbers like 5/3/1), top stage first.
-- Optimisation results are validated by signature (`resultSignature`) instead of a one-shot flag, so a closing cache refresh cannot present a stale result as fresh.
+- `SEO_ShipReader.cs` reads the editor’s vacuum data. If stage values disagree with the total Δv, inputs are preserved. Retry once KSP finishes its calculation.
+- `SEO_StageMath.cs` shares mass, thrust and engine count calculations between stages and graphs. For a given Δv, wet mass is `(P + nE) × R × (w − 1) / (w − R)`, where P is payload, nE is total engine mass, w is tank wet/dry ratio, and R is the required rocket equation mass ratio. R ≥ w is infeasible.
+- `SEO_AutoStageOptimizer.cs` searches allocations subject to the total Δv and stage minimums. `SEO_OptimizationCache.cs` caches engine and environmental data.
+- `SEO_StageWindow.cs` evaluates stage copies and ranks plans by mass. Input changes invalidate old previews. Cancelling a search leaves trial values unapplied.
 
 ## Building
 
@@ -149,7 +121,7 @@ Two things to watch:
 
 ## Version
 
-Documentation release `v2.0.3`; the assembly stays at 2.0.2 — this release changes documentation only.
+Current release: [v2.1.0](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.1.0), assembly version `2.1.0.0`.
 
 ## License and provenance
 

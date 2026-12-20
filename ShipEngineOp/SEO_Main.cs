@@ -160,7 +160,7 @@ namespace ShipEngineOptimization
             }
             if (showStageEngWindow)
             {
-                StageEngWndRect = GUILayout.Window(9015, StageEngWndRect, SEO_StageWindow.DrawStageEngineWindow, (Localizer.Format("#LOC_SHIPENGOP_stageWindow_stage") + SEO_StageWindow.stageList.IndexOf(SEO_StageWindow.selectedStageForEngine).ToString() + " " + Localizer.Format("#LOC_SHIPENGOP_stageEngineWindowTitle")));
+                StageEngWndRect = GUILayout.Window(9015, StageEngWndRect, SEO_StageWindow.DrawStageEngineWindow, (Localizer.Format("#LOC_SHIPENGOP_stageWindow_stage") + SEO_StageWindow.selectedStageForEngine.kspStage.ToString() + " " + Localizer.Format("#LOC_SHIPENGOP_stageEngineWindowTitle")));
             }
             if (showEngineSetting)
             {
@@ -773,19 +773,22 @@ namespace ShipEngineOptimization
             return selectedFuelType;
         }
 
-        public static void PayloadInput()
+        public static void PayloadInput(Action readVessel = null)
         {
             GUILayout.Label(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_common_payloadMass"), Localizer.Format("#LOC_SHIPENGOP_tooltips_payloadMass")));
             GUILayout.BeginHorizontal();
-            string vesselMassStr = GUILayout.TextField(payload.ToString(), 7, GUILayout.Width(60)); // Input box
-            float.TryParse(vesselMassStr, out payload);
+            string shown = payload.ToString("G6");
+            string input = GUILayout.TextField(shown, 12, GUILayout.Width(84));
+            if (input != shown && float.TryParse(input, out float value)) payload = value;
 
-            if (GUILayout.Button(Localizer.Format("#LOC_SHIPENGOP_common_loadMass")))
+            if (readVessel != null)
             {
-                if (EditorLogic.fetch != null && EditorLogic.fetch.ship != null)
-                {
-                    payload = SEO_ShipReader.MeasurePayloadMass(EditorLogic.fetch.ship);
-                }
+                if (GUILayout.Button(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_readVessel"), Localizer.Format("#LOC_SHIPENGOP_tooltips_readVessel")))) readVessel();
+            }
+            else if (GUILayout.Button(Localizer.Format("#LOC_SHIPENGOP_common_loadMass")) && EditorLogic.fetch != null)
+            {
+                float measured = SEO_ShipReader.MeasurePayloadMass(EditorLogic.fetch.ship);
+                if (measured > 0f) payload = measured;
             }
             GUILayout.EndHorizontal();
         }

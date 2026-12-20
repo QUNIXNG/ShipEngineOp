@@ -32,9 +32,8 @@ namespace ShipEngineOptimization
         {
             public int Version;
             public int Atm;
-            public int Payload;
-            public int Dv;
-            public int Twr;
+            public float Payload, Dv, Twr, Gravity;
+            public bool Strict;
             public int Constrain;
             public int FilterQty;
             public bool FilterOn;
@@ -46,6 +45,8 @@ namespace ShipEngineOptimization
                     && Payload == other.Payload
                     && Dv == other.Dv
                     && Twr == other.Twr
+                    && Gravity == other.Gravity
+                    && Strict == other.Strict
                     && Constrain == other.Constrain
                     && FilterQty == other.FilterQty
                     && FilterOn == other.FilterOn;
@@ -62,9 +63,11 @@ namespace ShipEngineOptimization
                 {
                     int hash = Version;
                     hash = (hash * 397) ^ Atm;
-                    hash = (hash * 397) ^ Payload;
-                    hash = (hash * 397) ^ Dv;
-                    hash = (hash * 397) ^ Twr;
+                    hash = (hash * 397) ^ Payload.GetHashCode();
+                    hash = (hash * 397) ^ Dv.GetHashCode();
+                    hash = (hash * 397) ^ Twr.GetHashCode();
+                    hash = (hash * 397) ^ Gravity.GetHashCode();
+                    hash = (hash * 397) ^ (Strict ? 1 : 0);
                     hash = (hash * 397) ^ Constrain;
                     hash = (hash * 397) ^ FilterQty;
                     hash = (hash * 397) ^ (FilterOn ? 1 : 0);
@@ -74,9 +77,6 @@ namespace ShipEngineOptimization
         }
 
         /// <summary>Quantization used by the selection cache. Coarse enough to hit often, fine enough to not change results noticeably.</summary>
-        private const float PayloadQuantization = 0.01f;
-        private const float AtmQuantization = 1000f;
-        private const float TwrQuantization = 100f;
 
         private static readonly Dictionary<string, AvailablePart> parts =
             new Dictionary<string, AvailablePart>(StringComparer.Ordinal);
@@ -87,8 +87,8 @@ namespace ShipEngineOptimization
         private static readonly Dictionary<long, float> atmValues =
             new Dictionary<long, float>();
 
-        private static readonly Dictionary<long, EnginePerformance> enginePerformance =
-            new Dictionary<long, EnginePerformance>();
+        private static readonly Dictionary<(int, int, int), EnginePerformance> enginePerformance =
+            new Dictionary<(int, int, int), EnginePerformance>();
 
         private static readonly Dictionary<string, int> engineIds =
             new Dictionary<string, int>(StringComparer.Ordinal);
@@ -154,7 +154,7 @@ namespace ShipEngineOptimization
 
         public static int QuantizeAtmosphere(float atm)
         {
-            return (int)(atm * AtmQuantization + 0.5f);
+            return atm.GetHashCode();
         }
 
         public static float GetAtmosphere(string planetName, float altitude)
@@ -168,8 +168,7 @@ namespace ShipEngineOptimization
                 planetIds[planetName] = planetId;
             }
 
-            int altitudeBucket = (int)(altitude * 10f + 0.5f);
-            long key = ((long)planetId << 40) | (uint)altitudeBucket;
+            long key = ((long)planetId << 32) | (uint)altitude.GetHashCode();
 
             float atm;
             if (atmValues.TryGetValue(key, out atm)) return atm;
@@ -210,39 +209,42 @@ namespace ShipEngineOptimization
         }
 
         public static bool TryGetSelection(
-            float atm, float payload, float dv, float twr, int constrainOp, bool filterOn, int filterQty,
+            float atm, float payload, float dv, float twr, int constrainOp, bool filterOn, int filterQty, bool strict, float gravity,
             out Selection selection)
         {
-            SelectionKey key = MakeSelectionKeyVersioned(atm, payload, dv, twr, constrainOp, filterOn, filterQty);
+            SelectionKey key = MakeSelectionKeyVersioned(atm, payload, dv, twr, constrainOp, filterOn, filterQty, strict, gravity);
             return selections.TryGetValue(key, out selection);
         }
 
         public static void StoreSelection(
-            float atm, float payload, float dv, float twr, int constrainOp, bool filterOn, int filterQty,
+            float atm, float payload, float dv, float twr, int constrainOp, bool filterOn, int filterQty, bool strict, float gravity,
             Selection selection)
         {
-            SelectionKey key = MakeSelectionKeyVersioned(atm, payload, dv, twr, constrainOp, filterOn, filterQty);
+            SelectionKey key = MakeSelectionKeyVersioned(atm, payload, dv, twr, constrainOp, filterOn, filterQty, strict, gravity);
+            if (selections.Count >= 32768) selections.Clear();
             selections[key] = selection;
         }
 
         private static SelectionKey MakeSelectionKeyVersioned(
-            float atm, float payload, float dv, float twr, int constrainOp, bool filterOn, int filterQty)
+            float atm, float payload, float dv, float twr, int constrainOp, bool filterOn, int filterQty, bool strict, float gravity)
         {
             SelectionKey key;
             key.Version = Version;
             key.Atm = QuantizeAtmosphere(atm);
-            key.Payload = (int)(payload / PayloadQuantization + 0.5f);
-            key.Dv = (int)(dv + 0.5f);
-            key.Twr = (int)(twr * TwrQuantization + 0.5f);
+            key.Payload = payload;
+            key.Dv = dv;
+            key.Twr = twr;
+            key.Strict = strict;
+            key.Gravity = gravity;
             key.Constrain = constrainOp;
             key.FilterOn = filterOn;
             key.FilterQty = filterOn ? filterQty : 0;
             return key;
         }
 
-        private static long EngineKey(int engineId, int atmBucket, int modeIdx)
+        private static (int, int, int) EngineKey(int engineId, int atmBucket, int modeIdx)
         {
-            return ((long)engineId << 32) | ((uint)atmBucket << 4) | (uint)(modeIdx & 0xF);
+            return (engineId, atmBucket, modeIdx);
         }
     }
 }

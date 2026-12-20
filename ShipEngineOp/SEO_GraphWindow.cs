@@ -492,28 +492,13 @@ namespace ShipEngineOptimization
             foreach (var engine in EngineLists)
             {
                 engine.engQtyNet = new int[engine.engQtyMax - engine.engQtyMin + 1];
-                engine.allPtsTotalWeight = new float[engine.engQtyMax - engine.engQtyMin + 1];
-                engine.allPtsX = new float[engine.engQtyMax - engine.engQtyMin + 1];
-
                 for (int i = 0; i < engine.engQtyNet.Length; i++)
-                {
                     engine.engQtyNet[i] = i + engine.engQtyMin;
-                }
-                switch (constrainOp)
-                {
-                    case 0: // set dv
-                        if (engine.wdr > 1.0f)
-                        {
-                            engine.CalcTotalWeightAndTwrFromDv(dvTarget, SEO_Main.payload); 
-                        }
-                        break;
-                    case 1: // set TWR
-                        if (engine.wdr > 1.0f && engine.realThrust / (engine.surfaceGravity * engine.effctiveWeight) > twrTarget)
-                        {
-                            engine.CalcTotalWeightAndTwrFromDv(twrTarget, SEO_Main.payload);
-                        }
-                        break;
-                }
+
+                if (constrainOp == 0)
+                    engine.CalcTotalWeightAndTwrFromDv(dvTarget, SEO_Main.payload);
+                else
+                    engine.CalcTotalWeightAndDvFromTwr(twrTarget, SEO_Main.payload);
             }
 
             float[] xRange_numGraph = new float[2];
@@ -548,6 +533,8 @@ namespace ShipEngineOptimization
                 xRange_numGraph[0] = 0;
             if (yRange_numGraph[0] == yRange_numGraph[1])
                 yRange_numGraph[0] = 0;
+            if (xRange_numGraph[1] <= 0f) xRange_numGraph[1] = 1f;
+            if (yRange_numGraph[1] <= 0f) yRange_numGraph[1] = 1f;
 
             //twrDebug = allPtsX[1];
             //WeightDebug = allPtsTotalWeight[1];
@@ -616,6 +603,7 @@ namespace ShipEngineOptimization
             {
                 for (int i = 0; i < engine.allPtsX.Length; i++)
                 {
+                    if (engine.allPtsX[i] <= 0f || engine.allPtsTotalWeight[i] <= 0f) continue;
                     float xPos = graphCorner.x + Mathf.RoundToInt(graph_left + (engine.allPtsX[i] - trueXRange[0]) / (trueXRange[1] - trueXRange[0]) * (graph_width - graph_left - graph_right - 1));
                     float yPos = graphCorner.y + graph_height - Mathf.RoundToInt(graph_bottom + (engine.allPtsTotalWeight[i] - trueYRange[0]) / (trueYRange[1] - trueYRange[0]) * (graph_height - graph_bottom - graph_top - 1));
 

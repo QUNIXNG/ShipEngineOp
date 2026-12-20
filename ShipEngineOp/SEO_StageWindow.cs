@@ -32,14 +32,12 @@ namespace ShipEngineOptimization
         // Craft snapshot taken by "read current vessel", used for the before/after table.
         public static List<SEO_ShipReader.StageSnapshot> currentSnapshots = new List<SEO_ShipReader.StageSnapshot>();
         public static float currentTotalMass;
-        public static bool autoOptimize;
-        private static string autoBaseline = string.Empty;
-        private static string autoPendingSignature = string.Empty;
+        private static Vector2 comparisonScroll;
+        public static bool simplifyStages;
         /// <summary>Total delta-v the optimizer has to distribute across the selected stages.</summary>
         public static float targetTotalDv;
         /// <summary>Keep each stage's own TWR target instead of copying the first stage's.</summary>
         public static bool perStageTwr = true;
-        private static float autoPendingSince;
         //static int division = 7;
 
         // Label/field widths are fixed so rows line up in columns instead of drifting with text length.
@@ -55,9 +53,11 @@ namespace ShipEngineOptimization
         private static void DrawComparisonTable()
         {
             if (currentSnapshots.Count == 0) return;
-
             float optimizedMass = CachedTotalMass();
-            GUILayout.BeginVertical(GUI.skin.box);
+
+            Recommendation preview = recommendations.Count > 0 ? recommendations[Mathf.Clamp(selectedRecommendation, 0, recommendations.Count - 1)] : null;
+            float comparisonMass = preview != null ? preview.Mass : (resultValid ? optimizedMass : 0f);
+            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(560f));
 
             GUILayout.BeginHorizontal();
             GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_table_stage"), GUILayout.Width(28f));
@@ -68,62 +68,83 @@ namespace ShipEngineOptimization
             GUILayout.EndHorizontal();
 
             // Topmost stage first: matches how the rocket reads from the top down.
+            comparisonScroll = GUILayout.BeginScrollView(comparisonScroll, GUILayout.Height(Math.Min(120f, 32f * currentSnapshots.Count + 6f)));
             for (int i = currentSnapshots.Count - 1; i >= 0; i--)
             {
                 SEO_ShipReader.StageSnapshot snapshot = currentSnapshots[i];
                 // Only show optimised values when they still describe the current inputs.
-                bool hasResult = resultValid && i < stageList.Count;
-                float newDv = hasResult ? stageList[i].trueDv : 0f;
-                float newTwr = hasResult ? stageList[i].trueTwr : 0f;
-                float newMass = hasResult ? stageList[i].stageWeight : 0f;
-                string newEngine = hasResult ? stageList[i].engineName : string.Empty;
+                bool previewRemoved = preview != null ? preview.Removed[i] : resultValid && stageList[i].targetDv <= 0f;
+                bool hasResult = resultValid && i < stageList.Count && !previewRemoved;
+                bool hasPreview = preview != null && i < preview.Stages.Length && !preview.Removed[i];
+                float newDv = hasPreview ? preview.Stages[i].trueDv : (hasResult ? stageList[i].trueDv : 0f);
+                float newTwr = hasPreview ? preview.Stages[i].trueTwr : (hasResult ? stageList[i].trueTwr : 0f);
+                float newMass = hasPreview ? preview.Stages[i].stageWeight : (hasResult ? stageList[i].stageWeight : 0f);
+                string newEngine = hasPreview ? preview.Stages[i].engineName : (hasResult ? stageList[i].engineName : string.Empty);
+                bool showResult = hasResult || hasPreview;
 
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(snapshot.Stage.ToString(), GUILayout.Width(28f));
-                GUILayout.Label(hasResult ? FormatDelta(snapshot.Dv, newDv, "F0") : snapshot.Dv.ToString("F0"), GUILayout.Width(94f));
-                GUILayout.Label(hasResult ? FormatDelta(snapshot.Twr, newTwr, "F2") : snapshot.Twr.ToString("F2"), GUILayout.Width(80f));
-                GUILayout.Label(hasResult ? FormatDelta(snapshot.Mass, newMass, "G3") : snapshot.Mass.ToString("G3"), GUILayout.Width(86f));
+                GUILayout.Label(previewRemoved ? Localizer.Format("#LOC_SHIPENGOP_stageRemoved") : (showResult ? FormatDelta(snapshot.Dv, newDv, "F0") : snapshot.Dv.ToString("F0")), GUILayout.Width(94f));
+                GUILayout.Label(previewRemoved ? Localizer.Format("#LOC_SHIPENGOP_stageRemoved") : (showResult ? FormatDelta(snapshot.Twr, newTwr, "F2") : snapshot.Twr.ToString("F2")), GUILayout.Width(80f));
+                GUILayout.Label(previewRemoved ? Localizer.Format("#LOC_SHIPENGOP_stageRemoved") : (showResult ? FormatDelta(snapshot.Mass, newMass, "G3") : snapshot.Mass.ToString("G3")), GUILayout.Width(86f));
 
-                if (i < stageList.Count)
-                {
-                    StageConfig row = stageList[i];
-                    // One button that shows the mode currently in force: blue = vacuum, amber = sea level.
-                    GUIContent modeContent = new GUIContent(
-                        Localizer.Format(row.useVacuum ? "#LOC_SHIPENGOP_vacuum" : "#LOC_SHIPENGOP_atmosphere"),
-                        Localizer.Format("#LOC_SHIPENGOP_tooltips_atmosphereMode"));
-                    Color previousTint = GUI.backgroundColor;
-                    GUI.backgroundColor = row.useVacuum ? vacuumTint : atmosphereTint;
-                    if (GUILayout.Button(modeContent, GUILayout.Width(64f)))
-                    {
-                        row.useVacuum = !row.useVacuum;
-                        ApplyAtmosphereMode(row, snapshot);
-                    }
-                    GUI.backgroundColor = previousTint;
-
-                    bool wantsTwrLock = GUILayout.Toggle(row.lockTwr,
-                        new GUIContent(Localizer.Format("#LOC_SHIPENGOP_lockTwr"),
-                            Localizer.Format("#LOC_SHIPENGOP_tooltips_lockTwr")), GUILayout.Width(32f));
-                    if (wantsTwrLock != row.lockTwr)
-                    {
-                        row.lockTwr = wantsTwrLock;
-                        cachedSignature = int.MinValue;
-                        autoBaseline = string.Empty;
-                    }
-                }
-
-                GUILayout.Label(EngineCell(snapshot.EngineName, newEngine), GUILayout.Width(150f));
+                int newEngineCount = hasPreview ? preview.Stages[i].engineQty : (hasResult ? stageList[i].engineQty : 0);
+                string engineText = EngineCell(snapshot.EngineName, newEngine);
+                if (snapshot.EngineCount > 0) engineText += " × " + snapshot.EngineCount;
+                if (showResult && newEngineCount > 0) engineText += " → " + newEngineCount;
+                GUILayout.Label(previewRemoved ? Localizer.Format("#LOC_SHIPENGOP_stageRemoved") : engineText, GUILayout.Width(190f));
                 GUILayout.EndHorizontal();
             }
 
+            GUILayout.EndScrollView();
             GUILayout.BeginHorizontal();
             GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_table_total"), GUILayout.Width(160f));
-            GUILayout.Label(FormatDelta(currentTotalMass, optimizedMass, "G4"));
+            GUILayout.Label(FormatDelta(currentTotalMass, comparisonMass, "G4"));
             GUILayout.EndHorizontal();
-
             GUILayout.EndVertical();
         }
 
-        /// <summary>One short line: the craft's engine, plus the recommendation only when it differs.</summary>
+        private static void DrawRecommendationPanel()
+        {
+            if (operationRunning)
+            {
+                GUILayout.Label(operationLabel + " " + Mathf.RoundToInt(Mathf.Clamp01(optimizationProgress) * 100f) + " %");
+                return;
+            }
+            if (recommendationSignature != ComputeStageSignature() && (recommendations.Count > 0 || optimizationMessage.Length > 0))
+                SetStatus("#LOC_SHIPENGOP_inputsChanged");
+            if (!string.IsNullOrEmpty(optimizationMessage))
+            {
+                GUILayout.Label(optimizationMessage, GUILayout.Width(560f));
+                return;
+            }
+            if (recommendations.Count == 0) return;
+            selectedRecommendation = Mathf.Clamp(selectedRecommendation, 0, recommendations.Count - 1);
+            Recommendation current = recommendations[selectedRecommendation];
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_recommendationSummary",
+                selectedRecommendation + 1, recommendations.Count, current.ActiveStages, current.Mass.ToString("G4"),
+                (current.BaselineMass - current.Mass).ToString("G4")), GUILayout.Width(410f));
+            if (GUILayout.Button("<", GUILayout.Width(24f))) selectedRecommendation = (selectedRecommendation + recommendations.Count - 1) % recommendations.Count;
+            if (GUILayout.Button(">", GUILayout.Width(24f))) selectedRecommendation = (selectedRecommendation + 1) % recommendations.Count;
+            if (GUILayout.Button(Localizer.Format("#LOC_SHIPENGOP_applyRecommendation"), GUILayout.Width(130f)))
+                ApplyRecommendation(current);
+            GUILayout.EndHorizontal();
+        }
+        private static readonly List<Recommendation> recommendations = new List<Recommendation>();
+        private static int selectedRecommendation;
+        private static int recommendationSignature = int.MinValue;
+        private static string optimizationMessage = string.Empty;
+
+        private sealed class Recommendation
+        {
+            public StageConfig[] Stages;
+            public float BaselineMass;
+            public bool[] Removed;
+            public float Mass;
+            public int ActiveStages;
+        }
+
         private static readonly Color vacuumTint = new Color(0.42f, 0.70f, 1f);
         private static readonly Color atmosphereTint = new Color(1f, 0.76f, 0.38f);
 
@@ -144,22 +165,44 @@ namespace ShipEngineOptimization
             return head.Length > 15 ? head.Substring(0, 15) + "…" : head;
         }
 
-        /// <summary>Re-derive a stage's numbers for vacuum or sea-level operation.</summary>
-        private static void ApplyAtmosphereMode(StageConfig stage, SEO_ShipReader.StageSnapshot snapshot)
+        private static void ForgetComparison()
         {
-            CelestialBody planet = FlightGlobals.Bodies.FirstOrDefault(b => b.bodyName == stage.planetNameStr);
-            if (planet != null)
+            currentSnapshots.Clear();
+            currentTotalMass = 0f;
+            cachedSignature = resultSignature = null;
+            recommendations.Clear();
+            optimizationMessage = string.Empty;
+        }
+
+        private static void SetStatus(string key)
+        {
+            recommendations.Clear();
+            recommendationSignature = ComputeStageSignature();
+            optimizationMessage = Localizer.Format(key);
+        }
+
+        private static void ReadVessel()
+        {
+            if (operationRunning) return;
+            var rows = new List<SEO_ShipReader.StageSnapshot>();
+            if (!SEO_ShipReader.TryRead(rows, out float payload, out float mass))
             {
-                stage.altitude = stage.useVacuum ? (float)planet.atmosphereDepth : 0f;
+                SetStatus("#LOC_SHIPENGOP_readFailed");
+                return;
             }
-
-            float dv = stage.useVacuum ? snapshot.Dv : (snapshot.DvAsl > 0f ? snapshot.DvAsl : snapshot.Dv);
-            float twr = stage.useVacuum ? snapshot.Twr : (snapshot.TwrAsl > 0f ? snapshot.TwrAsl : snapshot.Twr);
-            if (dv > 0f) stage.targetDv = Mathf.Max(1f, Mathf.Round(dv));
-            if (twr > 0f) stage.targetTwr = Mathf.Max(0.01f, Mathf.Round(twr * 100f) / 100f);
-
-            cachedSignature = int.MinValue;
-            autoBaseline = string.Empty;
+            if (!SEO_ShipReader.ApplyToStageList(rows, payload))
+            {
+                SetStatus("#LOC_SHIPENGOP_payloadUnknown");
+                return;
+            }
+            ForgetComparison();
+            currentSnapshots = rows;
+            currentTotalMass = mass;
+            targetTotalDv = rows.Sum(s => s.Dv);
+            scrollPosition_stages = Vector2.zero;
+            comparisonScroll = Vector2.zero;
+            SEO_Main.showStageEngWindow = false;
+            StartOptimization(CoOptimizeSelectedStages());
         }
 
         private static string FormatDelta(float before, float after, string format)
@@ -172,31 +215,6 @@ namespace ShipEngineOptimization
         }
 
         /// <summary>Cheap signature of everything the optimizer reads, used to debounce auto runs.</summary>
-        private static string InputSignature()
-        {
-            unchecked
-            {
-                int hash = SEO_OptimizationCache.Version;
-                hash = hash * 31 + SEO_Main.payload.GetHashCode();
-                for (int i = 0; i < stageList.Count; i++)
-                {
-                    StageConfig stage = stageList[i];
-                    hash = hash * 31 + stage.targetDv.GetHashCode();
-                    hash = hash * 31 + stage.targetTwr.GetHashCode();
-                    hash = hash * 31 + stage.additionalMass.GetHashCode();
-                    hash = hash * 31 + stage.constrainOp;
-                    hash = hash * 31 + stage.qtyFilter;
-                    hash = hash * 31 + i;
-                    hash = hash * 31 + (stage.filterT ? 1 : 0);
-                    hash = hash * 31 + (stage.manualMode ? 2 : 0);
-                    hash = hash * 31 + (stage.keepEngine ? 4 : 0);
-                    hash = hash * 31 + (stage.includeInOp ? 8 : 0);
-                    hash = hash * 31 + (stage.planetNameStr == null ? 0 : stage.planetNameStr.GetHashCode());
-                    hash = hash * 31 + stage.altitude.GetHashCode();
-                }
-                return hash.ToString();
-            }
-        }
 
         public static void DrawStageWindow(int windowID)
         {
@@ -215,6 +233,8 @@ namespace ShipEngineOptimization
                 stageList.Add(new StageConfig());
             }
 
+            bool wasEnabled = GUI.enabled;
+            GUI.enabled = wasEnabled && !operationRunning;
             GUILayout.BeginHorizontal();
 
             GUILayout.BeginVertical();
@@ -233,12 +253,14 @@ namespace ShipEngineOptimization
 
             GUILayout.BeginVertical();
 
-            SEO_Main.PayloadInput();
+            SEO_Main.PayloadInput(ReadVessel);
 
             GUILayout.Label(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_quickStart"), Localizer.Format("#LOC_SHIPENGOP_tooltips_quickStart")), GUILayout.Width(560f));
 
-            float totalDv = CachedTotalDv();
-            float totalMass = CachedTotalMass();
+            RefreshStageSummaryCache();
+            bool showCraft = currentSnapshots.Count > 0 && !resultValid;
+            float totalDv = showCraft ? currentSnapshots.Sum(s => s.Dv) : cachedDv;
+            float totalMass = showCraft ? currentTotalMass : cachedMass;
 
             GUILayout.BeginHorizontal();
             GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_stageWindow_totalDv"), GUILayout.Width(labelWidth));
@@ -250,84 +272,37 @@ namespace ShipEngineOptimization
             GUILayout.Label(totalMass == float.MaxValue ? Localizer.Format("#LOC_SHIPENGOP_infinity") : (totalMass.ToString("G3") + " " + Localizer.Format("#LOC_SHIPENGOP_units_tons")), GUILayout.Width(valueWidth));
             GUILayout.EndHorizontal();
 
-        //PSO staging
-            if (GUILayout.Button(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_optimizeStaging"), Localizer.Format("#LOC_SHIPENGOP_tooltips_optimizingStages"))))
-            {
-                StartOptimization(CoOptimizeSelectedStages());
-            }
-
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_readVessel"), Localizer.Format("#LOC_SHIPENGOP_tooltips_readVessel"))))
-            {
-                float payload;
-                float total;
-                if (SEO_ShipReader.TryRead(currentSnapshots, out payload, out total) &&
-                    SEO_ShipReader.ApplyToStageList(currentSnapshots, payload))
-                {
-                    currentTotalMass = total;
-                    targetTotalDv = stageList.Sum(stage => stage.targetDv);
-                    cachedSignature = int.MinValue;
-                    autoBaseline = string.Empty;
-                }
-            }
-            autoOptimize = GUILayout.Toggle(autoOptimize, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_autoOptimize"), Localizer.Format("#LOC_SHIPENGOP_tooltips_autoOptimize")));
-            GUILayout.EndHorizontal();
-
             GUILayout.BeginHorizontal();
             GUILayout.Label(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_totalDvTarget"), Localizer.Format("#LOC_SHIPENGOP_tooltips_totalDvTarget")), GUILayout.Width(labelWidth));
-            string dvField = GUILayout.TextField(targetTotalDv <= 0f ? string.Empty : targetTotalDv.ToString("F0"), 7, GUILayout.Width(inputWidth));
-            float parsedTotalDv;
-            if (float.TryParse(dvField, out parsedTotalDv) && parsedTotalDv > 0f) targetTotalDv = parsedTotalDv;
+            string shownDv = targetTotalDv <= 0f ? string.Empty : targetTotalDv.ToString("F0");
+            string dvField = GUILayout.TextField(shownDv, 7, GUILayout.Width(inputWidth));
+            if (dvField != shownDv && float.TryParse(dvField, out float parsedTotalDv) && parsedTotalDv > 0f)
+                targetTotalDv = parsedTotalDv;
             if (GUILayout.Button(Localizer.Format("#LOC_SHIPENGOP_useCraftDv")))
             {
-                targetTotalDv = stageList.Sum(stage => stage.trueDv > 0f ? stage.trueDv : stage.targetDv);
-                cachedSignature = int.MinValue;
-                autoBaseline = string.Empty;
-            }
-            bool perStageTwrNow = GUILayout.Toggle(perStageTwr,
-                new GUIContent(Localizer.Format("#LOC_SHIPENGOP_perStageTwr"), Localizer.Format("#LOC_SHIPENGOP_tooltips_perStageTwr")));
-            if (perStageTwrNow != perStageTwr)
-            {
-                perStageTwr = perStageTwrNow;
-                cachedSignature = int.MinValue;
-                autoBaseline = string.Empty;
+                if (SEO_ShipReader.TryReadVacuumDv(out float craftDv))
+                {
+                    targetTotalDv = craftDv;
+                    SetStatus("#LOC_SHIPENGOP_dvRead");
+                }
+                else SetStatus("#LOC_SHIPENGOP_readFailed");
             }
             GUILayout.EndHorizontal();
 
+            GUILayout.BeginHorizontal();
+            bool perStageTwrNow = GUILayout.Toggle(perStageTwr,
+                new GUIContent(Localizer.Format("#LOC_SHIPENGOP_perStageTwr"), Localizer.Format("#LOC_SHIPENGOP_tooltips_perStageTwr")));
+            if (perStageTwrNow != perStageTwr) perStageTwr = perStageTwrNow;
+            simplifyStages = GUILayout.Toggle(simplifyStages, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_simplifyStages"), Localizer.Format("#LOC_SHIPENGOP_tooltips_simplifyStages")));
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Box(Localizer.Format("#LOC_SHIPENGOP_stageWindow_selectedStages") + " " + CachedSelectedStageList());
+            if (GUILayout.Button(Localizer.Format("#LOC_SHIPENGOP_stageWindow_optimizeStaging")))
+                StartOptimization(CoOptimizeSelectedStages());
+            GUILayout.EndHorizontal();
+            DrawRecommendationPanel();
             DrawComparisonTable();
-
-            if (autoOptimize && !operationRunning && stageList.Count > 1)
-            {
-                string now = InputSignature();
-                if (autoBaseline.Length == 0)
-                {
-                    autoBaseline = now;
-                    autoPendingSignature = string.Empty;
-                }
-                else if (now != autoBaseline)
-                {
-                    // Wait until the inputs stop changing: dragging a slider or typing a value
-                    // would otherwise restart the run every frame.
-                    if (now != autoPendingSignature)
-                    {
-                        autoPendingSignature = now;
-                        autoPendingSince = Time.realtimeSinceStartup;
-                    }
-                    else if (Time.realtimeSinceStartup - autoPendingSince > 0.35f)
-                    {
-                        autoBaseline = now;
-                        autoPendingSignature = string.Empty;
-                        StartOptimization(CoOptimizeSelectedStages());
-                    }
-                }
-                else
-                {
-                    autoPendingSignature = string.Empty;
-                }
-            }
-            GUILayout.Box( Localizer.Format("#LOC_SHIPENGOP_stageWindow_selectedStages") + " " + CachedSelectedStageList() );
-
-            //division = Mathf.RoundToInt(GUILayout.HorizontalSlider(division, 1, 10));
 
             GUILayout.EndVertical();
 
@@ -349,13 +324,13 @@ namespace ShipEngineOptimization
                     if (GUILayout.Button("-", GUILayout.Width(20)))
                     {
                         stageList.Remove(stage);
+                        ForgetComparison();
+                        GUILayout.EndHorizontal();
                         break;
                     }
                 }
                 GUILayout.Box(Localizer.Format("#LOC_SHIPENGOP_stageWindow_stage") + stage.kspStage);
                 GUILayout.EndHorizontal(); // End stage title
-
-                stage.payloadMass = stageList.IndexOf(stage) == 0 ? SEO_Main.payload : stageList[stageList.IndexOf(stage) - 1].stageWeight;
 
                 GUILayout.BeginHorizontal(); // Begin stage stats
 
@@ -366,13 +341,25 @@ namespace ShipEngineOptimization
                         GUILayout.BeginHorizontal();
                 GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_stageWindow_desiredDv"), GUILayout.Width(inputLabelWidth));
                 string targetDvStr = GUILayout.TextField(stage.targetDv.ToString("F0"), 6, GUILayout.Width(inputWidth));
-                float.TryParse(targetDvStr, out stage.targetDv);
+                float typedDvValue;
+                if (float.TryParse(targetDvStr, out typedDvValue) && Mathf.Abs(typedDvValue - stage.targetDv) >= 0.5f)
+                {
+                    // Editing the box by hand pins the stage, same as typing in the table.
+                    stage.targetDv = Mathf.Max(1f, Mathf.Round(typedDvValue));
+                    stage.lockDv = true;
+                }
                         GUILayout.EndHorizontal();
 
                         GUILayout.BeginHorizontal();
                 GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_stageWindow_desiredTwr"), GUILayout.Width(inputLabelWidth));
                 string targetTwrStr = GUILayout.TextField(stage.targetTwr.ToString("F2"), 6, GUILayout.Width(inputWidth));
-                float.TryParse(targetTwrStr, out stage.targetTwr);
+                float typedTwrValue;
+                if (float.TryParse(targetTwrStr, out typedTwrValue) && typedTwrValue > 0f &&
+                    Mathf.Abs(typedTwrValue - stage.targetTwr) >= 0.005f)
+                {
+                    stage.targetTwr = Mathf.Max(0.01f, Mathf.Round(typedTwrValue * 100f) / 100f);
+                    stage.lockTwr = true;
+                }
                         GUILayout.EndHorizontal();
 
                         GUILayout.BeginHorizontal();
@@ -407,15 +394,13 @@ namespace ShipEngineOptimization
                         GUILayout.BeginHorizontal();
                 stage.manualMode = GUILayout.Toggle(stage.manualMode, Localizer.Format("#LOC_SHIPENGOP_stageWindow_manualMode"));
                 stage.keepEngine = GUILayout.Toggle(stage.keepEngine, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_keepEngine"), Localizer.Format("#LOC_SHIPENGOP_tooltips_asparagusStaging")));
-                //stage.includeInOp = GUILayout.Toggle(stage.includeInOp, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_includeInOp"), Localizer.Format("#LOC_SHIPENGOP_tooltips_includeOptimizing")));
                         GUILayout.EndHorizontal();
 
-                if (stageList.IndexOf(stage) == 0)
+                if (drawIndex == stageList.Count - 1)
                 { stage.keepEngine = false; }
                 else if (stage.keepEngine)
                 {
-                    //stage.manualMode = true;
-                    stage.includeInOp = stageList[stageList.IndexOf(stage) - 1].includeInOp;
+                    stage.includeInOp = stageList[drawIndex + 1].includeInOp;
                 }
                 //GUILayout.EndVertical();
 
@@ -464,13 +449,12 @@ namespace ShipEngineOptimization
                             GUILayout.EndVertical(); // End right side column 1
 
                             GUILayout.BeginVertical(); // Begin right side column 2
-                stage.includeInOp = GUILayout.Toggle(stage.includeInOp, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_includeInOp"), Localizer.Format("#LOC_SHIPENGOP_tooltips_includeOptimizing")));
                     
-            //Split stage
-                if (GUILayout.Button(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_splitStage"), Localizer.Format("#LOC_SHIPENGOP_tooltips_automaticSplit")), GUILayout.Width(100), GUILayout.Height(60)))
-                {
-                    StartOptimization(CoSplitSelectedStage(stage));
-                }
+            stage.includeInOp = GUILayout.Toggle(stage.includeInOp, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_includeInOp"), Localizer.Format("#LOC_SHIPENGOP_tooltips_includeOptimizing")));
+            if (GUILayout.Button(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_splitStage"), Localizer.Format("#LOC_SHIPENGOP_tooltips_automaticSplit")), GUILayout.Width(100), GUILayout.Height(60)))
+            {
+                StartOptimization(CoSplitSelectedStage(stage));
+            }
                             GUILayout.EndVertical(); // End right side column 2
                 
                         GUILayout.EndHorizontal(); // End right side columns
@@ -484,12 +468,14 @@ namespace ShipEngineOptimization
 
             if (GUILayout.Button("+"))
             {
-                stageList.Add(new StageConfig());
+                stageList.Add(new StageConfig { kspStage = stageList.Max(s => s.kspStage) + 1 });
+                ForgetComparison();
             }
 
 
-            GUILayout.EndVertical();
             GUILayout.EndScrollView();
+            GUILayout.EndVertical();
+            GUI.enabled = wasEnabled;
 
             SEO_Main.DrawToolTip();
             GUI.DragWindow();
@@ -593,8 +579,7 @@ namespace ShipEngineOptimization
             // If the rebuilt table invalidated every pick, fall back to selecting everything again.
             if (selectedFuelGlobal.Count == 0) fuelDefaultsApplied = false;
 
-            cachedSignature = int.MinValue;
-            autoBaseline = string.Empty;
+            cachedSignature = null;
         }
 
         public static void EnsureDefaultFuelSelection()
@@ -634,6 +619,8 @@ namespace ShipEngineOptimization
                     selectedFuelOld.Add(fuel);
                 else if (!isSelectedNow && wasSelected)
                     selectedFuelOld.Remove(fuel);
+                if (isSelectedNow != wasSelected && ReferenceEquals(selectedFuelOld, selectedFuelGlobal))
+                    SEO_OptimizationCache.InvalidateSelections();
             }
 
             return selectedFuelOld;
@@ -706,166 +693,226 @@ namespace ShipEngineOptimization
         {
             if (operationRunning || routine == null) return;
 
-            if (SEO_Main.instance == null)
-            {
-                Debug.LogWarning("[ShipEngineOp] No host addon available; running the optimization inline.");
-                while (routine.MoveNext()) { }
-                cachedSignature = int.MinValue;
-                return;
-            }
-
             operationRunning = true;
             optimizationCancelled = false;
             optimizationProgress = 0f;
-            SEO_Main.instance.StartCoroutine(CoRunOperation(routine));
+            var operation = CoRunOperation(routine);
+            if (SEO_Main.instance != null)
+                SEO_Main.instance.StartCoroutine(operation);
+            else
+                while (operation.MoveNext()) { }
         }
 
         private static IEnumerator CoRunOperation(IEnumerator routine)
         {
-            yield return SEO_Main.instance.StartCoroutine(routine);
-            operationRunning = false;
-            optimizationCancelled = false;
-            optimizationProgress = 1f;
-            operationLabel = string.Empty;
-            cachedSignature = int.MinValue;
-            RefreshStageSummaryCache();
-            autoBaseline = InputSignature();   // the run itself changed targetDv; accept that as the new baseline
-            autoPendingSignature = string.Empty;
+            // Drive nested searches the same way in the editor and in the inline fallback.
+            var pending = new Stack<IEnumerator>();
+            pending.Push(routine);
+            try
+            {
+                while (pending.Count > 0 && !optimizationCancelled)
+                {
+                    var current = pending.Peek();
+                    bool advanced;
+                    try { advanced = current.MoveNext(); }
+                    catch (Exception error)
+                    {
+                        Debug.LogException(error);
+                        recommendations.Clear();
+                        optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_optimizeError");
+                        break;
+                    }
+                    if (!advanced) pending.Pop();
+                    else if (current.Current is IEnumerator child) pending.Push(child);
+                    else yield return current.Current;
+                }
+            }
+            finally
+            {
+                if (optimizationCancelled) optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_optimizeCancelled");
+                operationRunning = false;
+                optimizationCancelled = false;
+                optimizationProgress = 1f;
+                operationLabel = string.Empty;
+            }
         }
 
         /// <summary>Auto-optimize every stage marked "include in optimization".</summary>
+        /// <summary>Search allocations on copies and retain feasible stage-count recommendations.</summary>
         private static IEnumerator CoOptimizeSelectedStages()
         {
             operationLabel = Localizer.Format("#LOC_SHIPENGOP_stageWindow_optimizeStaging");
+            var editorStages = stageList;
+            RefreshStageSummaryCache();
+            int start = ComputeStageSignature();
+            var sourceStages = editorStages.Select(s => s.Copy()).ToList();
+            recommendations.Clear();
+            optimizationMessage = string.Empty;
+            recommendationSignature = start;
             yield return null;
 
-            List<StageConfig> optimizingStages = stageList.Where(s => s.includeInOp).ToList();
-            if (optimizingStages.Count <= 1) yield break;
+            List<StageConfig> selected = sourceStages.Where(s => s.includeInOp).ToList();
+            List<StageConfig> optimizable = selected.Where(s => !s.lockDv).ToList();
+            float lockedDv = selected.Where(s => s.lockDv).Sum(s => s.targetDv);
+            if (optimizable.Count == 0)
+            {
+                optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_optimizeNoStages");
+                yield break;
+            }
 
-            float totalDv = targetTotalDv > 0f ? targetTotalDv : optimizingStages.Sum(s => s.targetDv);
-            Debug.Log(string.Format("[ShipEngineOp] optimize start stages={0} targetTotalDv={1:F1} requested={2:F1} currentSum={3:F1}",
-                optimizingStages.Count, targetTotalDv, totalDv, optimizingStages.Sum(s => s.targetDv)));
-            foreach (StageConfig stage in optimizingStages)
+            float totalDv = (targetTotalDv > 0f ? targetTotalDv : selected.Sum(s => s.targetDv)) - lockedDv;
+            if (!(totalDv >= AutoStageOptimizer.MinStageDv * (simplifyStages ? 1 : optimizable.Count) && totalDv < float.MaxValue))
+            {
+                optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_optimizeInvalidDv");
+                recommendations.Clear();
+                yield break;
+            }
+
+            foreach (StageConfig stage in optimizable)
             {
                 stage.constrainOp = 0;
-                if (!perStageTwr && !stage.lockTwr && stage != optimizingStages.First())
+                if (!perStageTwr && !stage.lockTwr && stage != optimizable.First())
                 {
-                    // Old behaviour: every stage is held to the same TWR and atmosphere as stage 0.
-                    stage.targetTwr = optimizingStages.First().targetTwr;
-                    stage.SetPlanet(optimizingStages.First().planetNameStr);
-                    stage.altitude = optimizingStages.First().altitude;
+                    stage.targetTwr = optimizable.First().targetTwr;
+                    stage.MatchEnvironment(optimizable.First());
                 }
             }
 
-            float lastTotalWeight = float.MaxValue;
-            List<float> lastDvList = new List<float>();
-            List<StageConfig> lastStageList = stageList.ToList();
-
-            for (int i = 1; i <= optimizingStages.Count; i++)
+            float originalMass = currentSnapshots.Count > 0 ? currentTotalMass : GetTotalWeight(sourceStages);
+            bool hasFeasible = false;
+            var found = new List<Recommendation>();
+            int minimumKept = simplifyStages ? 1 : optimizable.Count;
+            for (int keptCount = minimumKept; keptCount <= optimizable.Count; keptCount++)
             {
-                if (optimizationCancelled) yield break;
+                if (optimizationCancelled || editorStages != stageList || start != ComputeStageSignature()) yield break;
+                if (totalDv < keptCount * AutoStageOptimizer.MinStageDv) continue;
+                if (optimizable.Skip(keptCount).Any(s => s.lockEngine || s.lockTwr || s.keepEngine || s.manualMode)) continue;
 
-                foreach (StageConfig stage in optimizingStages)
+                var candidate = sourceStages.Select(s => s.Copy()).ToList();
+                var candidateOpt = candidate.Where(s => s.includeInOp && !s.lockDv).ToList();
+                foreach (StageConfig stage in candidateOpt)
                 {
-                    if (stage != optimizingStages.First())
-                    { stage.targetDv = 0; }
-                    else
-                    { stage.targetDv = totalDv; }
+                    stage.targetDv = candidateOpt.IndexOf(stage) == 0 ? totalDv : 0f;
+                    stage.constrainOp = 0;
+                    if (!perStageTwr && !stage.lockTwr && stage != candidateOpt.First())
+                        stage.MatchEnvironment(candidateOpt.First());
                 }
 
-                List<StageConfig> mockStageList = stageList.ToList();
-                List<StageConfig> mockOptimizingStages = optimizingStages.ToList();
-
-                foreach (StageConfig stage in optimizingStages)
+                for (int i = candidateOpt.Count - 1; i >= keptCount; i--)
+                    candidate.Remove(candidateOpt[i]);
+                candidateOpt = candidate.Where(s => s.includeInOp && !s.lockDv).ToList();
+                float candidateDv = candidateOpt.Sum(s => s.targetDv);
+                if (candidateOpt.Count > 1)
                 {
-                    if (optimizingStages.IndexOf(stage) >= i)
+                    yield return CoOptimizeStages(candidateOpt, candidate, candidateDv);
+                    if (optimizationCancelled || editorStages != stageList || start != ComputeStageSignature()) yield break;
+                    if (!candidateOpt.All(s => s.targetDv >= AutoStageOptimizer.MinStageDv)) continue;
+                }
+
+                float mass = GetTotalWeight(candidate);
+                if (!(mass > 0f && mass < 1e6f)) continue;
+                // Rebuild the selected proposal in original stage order, then solve it once so
+                // preview statistics match the plan that ApplyRecommendation will install.
+                // Rebuild the selected proposal in original stage order. GetTotalWeight solves
+                // the copied stages again, so the preview uses the exact post-apply values.
+                var aligned = sourceStages.Select(s => s.Copy()).ToArray();
+                for (int i = 0; i < sourceStages.Count; i++)
+                {
+                    StageConfig source = sourceStages[i];
+                    if (!source.includeInOp || source.lockDv) continue;
+                    int optIndex = optimizable.IndexOf(source);
+                    if (optIndex < keptCount)
                     {
-                        mockOptimizingStages.Remove(stage);
-                        mockStageList.Remove(stage);
+                        StageConfig solved = candidateOpt[optIndex];
+                        aligned[i].targetDv = solved.targetDv;
+                        aligned[i].targetTwr = solved.targetTwr;
+                        aligned[i].constrainOp = solved.constrainOp;
+                        aligned[i].MatchEnvironment(solved);
                     }
+                    else aligned[i].targetDv = 0f;
                 }
-
-                if (mockOptimizingStages.Count > 1)
-                {
-                    float mockTotalDv = mockOptimizingStages.Sum(s => s.targetDv);
-                    yield return CoOptimizeStages(mockOptimizingStages, mockStageList, mockTotalDv);
-                    if (optimizationCancelled) yield break;
-                }
-
-                float newTotalWeight = GetTotalWeight(mockStageList);
-                Debug.Log(string.Format("[ShipEngineOp] iter={0} keptStages={1} weight={2:F3} lastWeight={3:F3} dvList=[{4}]",
-                    i, mockOptimizingStages.Count, newTotalWeight, lastTotalWeight,
-                    string.Join(", ", mockStageList.Select(x => x.targetDv.ToString("F0")).ToArray())));
-
-                if (newTotalWeight >= lastTotalWeight && lastTotalWeight != float.MaxValue)
-                {
-                    stageList = lastStageList.ToList();
-                    for (i = 0; i < stageList.Count(); i++)
-                    { stageList[i].targetDv = lastDvList[i]; }
-                    break;
-                }
-                else
-                {
-                    lastTotalWeight = newTotalWeight;
-                    lastStageList = mockStageList.ToList();
-                    lastDvList = lastStageList.Select(s => s.targetDv).ToList();
-                }
-
+                float alignedMass = GetTotalWeight(aligned.ToList());
+                if (!(alignedMass > 0f && alignedMass < 1e6f)) continue;
+                hasFeasible = true;
+                if (alignedMass >= originalMass - 0.0001f) continue;
+                found.Add(new Recommendation { Stages = aligned, Removed = aligned.Select(s => s.includeInOp && !s.lockDv && s.targetDv <= 0f).ToArray(), Mass = alignedMass, BaselineMass = originalMass, ActiveStages = aligned.Count(s => s.targetDv > 0f) });
                 yield return null;
             }
+
+            if (optimizationCancelled || editorStages != stageList || start != ComputeStageSignature()) yield break;
+            recommendations.Clear();
+            if (found.Count == 0)
+            {
+                optimizationMessage = !hasFeasible
+                    ? Localizer.Format("#LOC_SHIPENGOP_optimizeNoFeasible")
+                    : Localizer.Format("#LOC_SHIPENGOP_optimizeNoCandidate");
+                yield break;
+            }
+
+            recommendations.AddRange(found.OrderBy(r => r.Mass).ThenByDescending(r => r.ActiveStages));
+            selectedRecommendation = 0;
+            optimizationMessage = string.Empty;
+            recommendationSignature = ComputeStageSignature();
         }
 
-        /// <summary>Split the chosen stage as often as it keeps lowering the vessel mass.</summary>
+        private static void ApplyRecommendation(Recommendation recommendation)
+        {
+            if (recommendation == null || recommendation.Stages == null || recommendation.Stages.Length != stageList.Count) return;
+            for (int i = 0; i < stageList.Count; i++)
+            {
+                StageConfig current = stageList[i];
+                StageConfig proposed = recommendation.Stages[i];
+                if (!current.includeInOp || current.lockDv) continue;
+                current.targetDv = proposed.targetDv;
+                current.targetTwr = proposed.targetTwr;
+                current.constrainOp = proposed.constrainOp;
+                current.MatchEnvironment(proposed);
+            }
+            cachedSignature = null;
+            resultSignature = ComputeStageSignature();
+            RefreshStageSummaryCache();
+            SetStatus(resultValid ? "#LOC_SHIPENGOP_planApplied" : "#LOC_SHIPENGOP_optimizeNoFeasible");
+        }
+
+
         private static IEnumerator CoSplitSelectedStage(StageConfig stage)
         {
             operationLabel = Localizer.Format("#LOC_SHIPENGOP_stageWindow_splitStage");
-            yield return null;
-
-            stage.keepEngine = false;
+            if (stage.keepEngine || stage.manualMode || stage.lockDv || stage.lockEngine) yield break;
+            RefreshStageSummaryCache();
+            int start = ComputeStageSignature();
+            int index = stageList.IndexOf(stage);
+            if (index < 0) yield break;
+            float budget = stage.targetDv;
+            float bestWeight = cachedMass;
+            List<StageConfig> best = null;
+            // Bound the search even if the fuel filter makes every split infeasible.
+            const int MaxSplitStages = 16;
+            for (int count = 2; count <= MaxSplitStages && budget >= count * AutoStageOptimizer.MinStageDv; count++)
+            {
+                yield return null;
+                if (optimizationCancelled || start != ComputeStageSignature() || stageList.IndexOf(stage) != index) yield break;
+                var trial = stageList.Select(s => s.Copy()).ToList();
+                trial[index].constrainOp = 0;
+                for (int i = 1; i < count; i++) trial.Insert(index, trial[index].CloneStageWithPayload(0f));
+                var split = trial.GetRange(index, count);
+                yield return CoOptimizeStages(split, trial, budget);
+                if (optimizationCancelled) yield break;
+                if (split.Any(s => s.targetDv < AutoStageOptimizer.MinStageDv)) continue;
+                float weight = GetTotalWeight(trial);
+                if (weight >= bestWeight) break;
+                best = split;
+                bestWeight = weight;
+            }
+            if (best == null || optimizationCancelled || start != ComputeStageSignature() || stageList.IndexOf(stage) != index) yield break;
             stage.constrainOp = 0;
-            stage.GetBestEngine();
-
-            float startingPayload = stage.payloadMass;
-
-            List<StageConfig> splitStageList = new List<StageConfig> { stage };
-            float newTotalWeight = stage.stageWeight;
-            float lastTotalWeight = float.MaxValue;
-            List<StageConfig> lastStageList = splitStageList.ToList();
-            List<float> lastDvList = lastStageList.Select(s => s.targetDv).ToList();
-
-            while (newTotalWeight < lastTotalWeight || newTotalWeight == float.MaxValue)
-            {
-                if (optimizationCancelled) yield break;
-
-                lastTotalWeight = newTotalWeight;
-                lastStageList = splitStageList.ToList();
-                lastDvList = lastStageList.Select(s => s.targetDv).ToList();
-
-                splitStageList.Insert(0, stage.CloneStageWithPayload(startingPayload));
-                float splitTotalDv = splitStageList.Sum(s => s.targetDv);
-                yield return CoOptimizeStages(splitStageList, splitStageList, splitTotalDv);
-                if (optimizationCancelled) yield break;
-
-                newTotalWeight = GetTotalWeight(splitStageList);
-            }
-
-            lastStageList.First().payloadMass = startingPayload;
-
-            if (lastStageList.Count > 1)
-            {
-                for (int i = 0; i < lastStageList.Count; i++)
-                { lastStageList[i].targetDv = lastDvList[i]; }
-                lastStageList.Remove(stage);
-                stageList.InsertRange(stageList.IndexOf(stage), lastStageList);
-            }
-            else
-            {
-                stage.payloadMass = startingPayload;
-                stage.targetDv = lastDvList.Last();
-            }
-
-            splitStageList.Clear();
-            lastStageList.Clear();
+            stage.targetDv = best.Last().targetDv;
+            var additions = best.Take(best.Count - 1).ToList();
+            int next = stageList.Max(s => s.kspStage) + 1;
+            foreach (var addition in additions) addition.kspStage = next++;
+            stageList.InsertRange(index, additions);
+            ForgetComparison();
+            RefreshStageSummaryCache();
         }
 
         /// <summary>Localized label with a plain-text fallback when the tag is missing.</summary>
@@ -921,9 +968,6 @@ namespace ShipEngineOptimization
             Debug.Log($"Constraint: x1 + ... + x{totalVariables} = {totalDv:F2}");
             Debug.Log("--------------------------------------------------");
 
-            // A run starts from a clean slate: engine ranking depends on fuel filter, blacklist
-            // and extra mass, which are fixed while the optimizer is running.
-            SEO_OptimizationCache.InvalidateSelections();
 
             float[] optimizedAllocation;
             try
@@ -953,7 +997,7 @@ namespace ShipEngineOptimization
         public static IEnumerator CoOptimizeStages(
             List<StageConfig> optimizingStages, List<StageConfig> mockStageList, float totalDv)
         {
-            SEO_OptimizationCache.InvalidateSelections();
+            if (optimizingStages.Count < 2 || totalDv < AutoStageOptimizer.MinStageDv * optimizingStages.Count) yield break;
 
             AutoStageOptimizer.Run run = null;
             try
@@ -969,13 +1013,15 @@ namespace ShipEngineOptimization
             {
                 while (!run.Finished)
                 {
-                    if (optimizationCancelled) { yield break; }
+                    if (optimizationCancelled) { run.Cancel(); yield break; }
                     run.Step(400);
                     optimizationProgress = run.Progress;
                     yield return null;
                 }
             }
 
+            if (optimizationCancelled) { run?.Cancel(); yield break; }
+            if (run != null && !run.HasValidResult) yield break;
             float[] allocation = run != null ? run.Best : null;
             if (allocation == null)
             {
@@ -991,58 +1037,34 @@ namespace ShipEngineOptimization
             List<StageConfig> optimizingStages, List<StageConfig> mockStageList,
             float[] optimizedAllocation, float totalDv)
         {
-            for (int i = 0; i < optimizedAllocation.Length; i++)
-                optimizingStages[i].targetDv = optimizedAllocation[i];
-            GetTotalWeight(mockStageList);
+            const float floor = AutoStageOptimizer.MinStageDv;
+            if (optimizedAllocation == null || optimizedAllocation.Length != optimizingStages.Count ||
+                totalDv < floor * optimizingStages.Count || optimizedAllocation.Any(x => !(x >= floor))) return;
 
-            var engineList = optimizingStages.Select(s => s.engineName).ToList();
-            float sumOfIndependent = 0f;
-
-            // Manual and onion stages keep the optimizer's rounded result. Auto stages
-            // can switch engine after final rounding, so give those engines +1 m/s and
-            // re-check the resulting configuration.
+            // Round within the remaining budget, always reserving the other stages' minima.
+            float remaining = totalDv;
             for (int i = 0; i < optimizingStages.Count - 1; i++)
             {
-                StageConfig stage = optimizingStages[i];
-                if (stage.manualMode || stage.keepEngine)
-                {
-                    stage.targetDv = Mathf.Round(optimizedAllocation[i]);
-                }
-                else
-                {
-                    stage.targetDv = Mathf.Floor(optimizedAllocation[i]);
-                    stage.GetBestEngine();
-                    if (stage.engineName != engineList[i]) stage.targetDv += 1f;
-                }
-                sumOfIndependent += stage.targetDv;
+                float max = remaining - floor * (optimizingStages.Count - 1 - i);
+                float dv = Mathf.Clamp(Mathf.Round(optimizedAllocation[i]), floor, max);
+                optimizingStages[i].targetDv = dv;
+                remaining -= dv;
             }
-
-            StageConfig lastStage = optimizingStages.Last();
-            lastStage.targetDv = Math.Max(0f, totalDv - sumOfIndependent);
-            GetTotalWeight(mockStageList);
-
-            // Rounding above can leave the allocation slightly suboptimal, and a shortfall on the
-            // last stage silently trims total dv. Move whole m/s between neighbouring stages while
-            // that still lowers the vessel mass, then finish by making the sum exact.
-            RefineIntegerAllocation(optimizingStages, mockStageList, totalDv);
-
-            resultValid = true;
-
-            float sumTarget = 0f, sumTrue = 0f;
-            for (int i = 0; i < optimizingStages.Count; i++)
+            optimizingStages.Last().targetDv = remaining;
+            RefineIntegerAllocation(optimizingStages, mockStageList);
+            // Integer rounding can cross an engine-count or feasibility boundary.
+            if (GetTotalWeight(mockStageList) == float.MaxValue)
             {
-                sumTarget += optimizingStages[i].targetDv;
-                sumTrue += optimizingStages[i].trueDv;
-                Debug.Log($"Optimal x{i + 1}: target={optimizingStages[i].targetDv:F2} true={optimizingStages[i].trueDv:F2}");
+                for (int i = 0; i < optimizingStages.Count; i++) optimizingStages[i].targetDv = optimizedAllocation[i];
+                GetTotalWeight(mockStageList);
             }
-            Debug.Log(string.Format("[ShipEngineOp] alloc totalDv={0:F2} sumTarget={1:F2} sumTrue={2:F2}", totalDv, sumTarget, sumTrue));
         }
 
         private static void RefineIntegerAllocation(
-            List<StageConfig> optimizingStages, List<StageConfig> mockStageList, float totalDv)
+            List<StageConfig> optimizingStages, List<StageConfig> mockStageList)
         {
             // Keep every stage above the optimizer's own floor; a 20 m/s stage is dead weight.
-            const float MinStageDv = 30f;
+            const float MinStageDv = AutoStageOptimizer.MinStageDv;
             const int MaxRefinePasses = 8;
 
             if (optimizingStages.Count < 2) return;
@@ -1058,14 +1080,13 @@ namespace ShipEngineOptimization
                 {
                     StageConfig left = optimizingStages[i];
                     StageConfig right = optimizingStages[i + 1];
-                    if (left.targetDv <= MinStageDv) continue;
 
                     float savedLeft = left.targetDv;
                     float savedRight = right.targetDv;
 
                     left.targetDv = savedLeft - 1f;
                     right.targetDv = savedRight + 1f;
-                    float shifted = GetTotalWeight(mockStageList);
+                    float shifted = left.targetDv >= MinStageDv ? GetTotalWeight(mockStageList) : float.MaxValue;
 
                     if (shifted < currentWeight)
                     {
@@ -1095,36 +1116,16 @@ namespace ShipEngineOptimization
                 if (!improved) break;
             }
 
-            // Make the total exact: any leftover goes to the last stage, any overshoot is taken
-            // back from it first and then from the stages above.
-            float sum = 0f;
-            for (int i = 0; i < optimizingStages.Count - 1; i++) sum += optimizingStages[i].targetDv;
-
-            float lastDv = totalDv - sum;
-            if (lastDv >= MinStageDv)
-            {
-                optimizingStages[optimizingStages.Count - 1].targetDv = lastDv;
-            }
-            else
-            {
-                float excess = MinStageDv - lastDv;
-                for (int i = optimizingStages.Count - 2; i >= 0 && excess > 0f; i--)
-                {
-                    float take = Mathf.Min(excess, optimizingStages[i].targetDv - MinStageDv);
-                    if (take <= 0f) continue;
-                    optimizingStages[i].targetDv -= take;
-                    excess -= take;
-                }
-                optimizingStages[optimizingStages.Count - 1].targetDv = MinStageDv;
-            }
-
             GetTotalWeight(mockStageList);
         }
 
         /// <summary>False once an input changed; the optimised column is stale until the next run.</summary>
         private static bool resultValid;
 
-        private static int cachedSignature = int.MinValue;
+        /// <summary>Signature the last successful allocation belongs to.</summary>
+        private static int? resultSignature;
+
+        private static int? cachedSignature;
         private static float cachedMass = float.MaxValue;
         private static float cachedDv;
         private static string cachedSelectedStages = string.Empty;
@@ -1140,14 +1141,16 @@ namespace ShipEngineOptimization
                 int hash = 17;
                 hash = hash * 31 + SEO_OptimizationCache.Version;
                 hash = hash * 31 + stageList.Count;
+                hash = hash * 31 + SEO_Main.payload.GetHashCode();
+                hash = hash * 31 + targetTotalDv.GetHashCode();
+                hash = hash * 31 + perStageTwr.GetHashCode();
+                hash = hash * 31 + simplifyStages.GetHashCode();
 
                 for (int i = 0; i < stageList.Count; i++)
                 {
                     StageConfig stage = stageList[i];
                     hash = hash * 31 + stage.targetDv.GetHashCode();
-                    hash = hash * 31 + stage.trueDv.GetHashCode();
                     hash = hash * 31 + stage.targetTwr.GetHashCode();
-                    hash = hash * 31 + stage.payloadMass.GetHashCode();
                     hash = hash * 31 + stage.additionalMass.GetHashCode();
                     hash = hash * 31 + stage.altitude.GetHashCode();
                     hash = hash * 31 + stage.constrainOp;
@@ -1157,7 +1160,13 @@ namespace ShipEngineOptimization
                     hash = hash * 31 + (stage.includeInOp ? 4 : 0);
                     hash = hash * 31 + (stage.filterT ? 8 : 0);
                     hash = hash * 31 + (stage.planetNameStr != null ? stage.planetNameStr.GetHashCode() : 0);
-                    hash = hash * 31 + (stage.engineName != null ? stage.engineName.GetHashCode() : 0);
+                    hash = hash * 31 + stage.strictMode.GetHashCode();
+                    hash = hash * 31 + stage.lockDv.GetHashCode();
+                    hash = hash * 31 + stage.lockTwr.GetHashCode();
+                    hash = hash * 31 + stage.lockEngine.GetHashCode();
+                    hash = hash * 31 + stage.useVacuum.GetHashCode();
+                    if (stage.manualMode || stage.lockEngine)
+                        hash = hash * 31 + (stage.engineName?.GetHashCode() ?? 0);
                 }
 
                 return hash;
@@ -1169,14 +1178,14 @@ namespace ShipEngineOptimization
             int signature = ComputeStageSignature();
             if (signature == cachedSignature) return;
 
-            // Inputs moved: whatever the table was showing no longer describes this vessel.
-            resultValid = false;
-            cachedSignature = signature;
-            cachedDv = stageList.Select(m => m.trueDv).Sum();
             cachedMass = GetTotalWeight(stageList);
+            cachedDv = stageList.Sum(s => s.trueDv);
+            cachedSignature = ComputeStageSignature();
+            resultValid = cachedMass < float.MaxValue && cachedSignature == resultSignature;
+            if (!resultValid) resultSignature = null;
             cachedSelectedStages = string.Join(
                 Localizer.Format("#LOC_SHIPENGOP_joint"),
-                stageList.Where(s => s.includeInOp).Select(s => stageList.IndexOf(s)));
+                stageList.Where(s => s.includeInOp).Select(s => s.kspStage).OrderBy(n => n));
         }
 
         private static float CachedTotalDv()
@@ -1201,42 +1210,29 @@ namespace ShipEngineOptimization
         {
             // stageList index 0 is the stage that fires first (the bottom one), so the payload
             // chain has to run from the top down: each stage lifts the fully loaded stage above it.
+            float payload = SEO_Main.payload;
+            if (mockStages.Count == 0 || !(payload > 0f && payload < 1e6f)) return float.MaxValue;
+            StageConfig upper = null;
             for (int idx = mockStages.Count - 1; idx >= 0; idx--)
             {
-                if (mockStages[idx].keepEngine && idx < mockStages.Count - 1)
+                var stage = mockStages[idx];
+                stage.payloadMass = payload;
+                if (stage.keepEngine && stage.targetDv > 0f)
                 {
-                    mockStages[idx].nextStageEngineQty = mockStages[idx + 1].engineQty;
-                    mockStages[idx].engineName = mockStages[idx + 1].engineName;
+                    if (upper == null || (stage.lockEngine && stage.engineName != upper.engineName))
+                        return float.MaxValue;
+                    stage.nextStageEngineQty = upper.engineQty;
+                    stage.engineName = upper.engineName;
                 }
-
-                if (idx < mockStages.Count - 1)
-                {
-                    mockStages[idx].payloadMass = mockStages[idx + 1].stageWeight;
-                }
-                else if (mockStages[idx].ownPayloadMass > 0f)
-                {
-                    // The top stage is never fed by the chain, so make sure a previous run's
-                    // numbers cannot leak into it.
-                    mockStages[idx].payloadMass = mockStages[idx].ownPayloadMass;
-                }
-
-                mockStages[idx].GetBestEngine();
-
-                if (mockStages[idx].stageWeight > 1e6f)
-                {
-                    return float.MaxValue;
-                }
-
+                stage.GetBestEngine();
+                if (!(stage.stageWeight > 0f && stage.stageWeight < 1e6f)) stage.stageWeight = float.MaxValue;
+                payload = stage.stageWeight;
+                if (stage.targetDv > 0f) upper = stage;
                 if (SEO_ShipReader.debugLog)
-                {
                     Debug.Log(string.Format("[ShipEngineOp] chain idx={0} payload={1:F3} dv={2:F1} qty={3} engine={4} weight={5:F3}",
-                        idx, mockStages[idx].payloadMass, mockStages[idx].targetDv,
-                        mockStages[idx].engineQty, mockStages[idx].engineName, mockStages[idx].stageWeight));
-                }
+                        idx, stage.payloadMass, stage.targetDv, stage.engineQty, stage.engineName, stage.stageWeight));
             }
-            //Debug.Log("stage 0 dv = " + stageList.First().targetDv.ToString());
-            //Debug.Log("stage 0 mass = " + stageList.First().stageWeight.ToString());
-            return mockStages[0].stageWeight;
+            return payload;
         }
     }
 }
