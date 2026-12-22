@@ -15,6 +15,15 @@ namespace ShipEngineOptimization
             public int Index, Stage, EngineCount;
             public string EngineName = string.Empty;
             public float Dv, Twr, Mass, PropellantMass, DvAsl, TwrAsl;
+            public float CarriedMass, EngineMass;
+            // 燃尽时留下、但不随上一级飞走的质量，含发动机、空罐、分离器等。
+            public float FixedMass => Mass - PropellantMass - CarriedMass;
+            public float ReferenceTwr(float atm)
+            {
+                if (atm <= 0f) return Twr;
+                if (atm >= 1f) return TwrAsl;
+                return Twr + (TwrAsl - Twr) * atm;
+            }
         }
 
         private static bool Positive(float value) => value > 0f && value < float.MaxValue;
@@ -51,7 +60,8 @@ namespace ShipEngineOptimization
                     parts = ship.parts.Where(p => p != null && p.inverseStage == row.stage && p.Modules.OfType<ModuleEngines>().Any()).ToList();
                 result.Add(new StageSnapshot
                 {
-                    Index = result.Count, Stage = row.stage, Mass = row.startMass, PropellantMass = row.fuelMass,
+                    Index = result.Count, Stage = row.stage, Mass = row.startMass,
+                    PropellantMass = row.startMass - row.endMass, EngineMass = parts.Sum(p => p.mass),
                     Dv = row.deltaVinVac, DvAsl = row.deltaVatASL, Twr = row.TWRVac, TwrAsl = row.TWRASL,
                     EngineCount = parts.Count, EngineName = string.Join(" + ", parts.Select(p => p.partInfo?.title ?? p.name).Distinct())
                 });
@@ -99,19 +109,22 @@ namespace ShipEngineOptimization
             return Positive(mass) ? mass : 0f;
         }
 
-        public static bool ApplyToStageList(List<StageSnapshot> snapshots, float payloadMass)
+        public static bool ApplyToStageList(List<StageSnapshot> snapshots, float payloadMass, bool ground = true)
         {
             if (snapshots.Count == 0 || !Positive(payloadMass)) return false;
             var rebuilt = new List<StageConfig>();
             foreach (var snapshot in snapshots)
             {
-                // StageConfig 默认使用母星大气层顶；与真空 Δv、真空推重比同口径。
-                rebuilt.Add(new StageConfig
+                snapshot.CarriedMass = snapshot.Index + 1 < snapshots.Count ? snapshots[snapshot.Index + 1].Mass : payloadMass;
+                var stage = new StageConfig
                 {
-                    kspStage = snapshot.Stage, useVacuum = true, constrainOp = 0, includeInOp = true,
-                    targetDv = snapshot.Dv, targetTwr = snapshot.Twr,
-                    payloadMass = payloadMass, ownPayloadMass = payloadMass
-                });
+                    kspStage = snapshot.Stage, includeInOp = true, original = snapshot, lockEngine = true,
+                    engineName = snapshot.EngineName, engineQty = snapshot.EngineCount,
+                    targetDv = snapshot.Dv, payloadMass = snapshot.CarriedMass, ownPayloadMass = snapshot.CarriedMass
+                };
+                if (!stage.SetMissionEnvironment(ground && snapshot.Index == 0, ground && snapshot.Index > 0)) return false;
+                stage.targetTwr = Math.Max(0.01f, snapshot.ReferenceTwr(stage.ReferencePressure));
+                rebuilt.Add(stage);
             }
             SEO_Main.payload = payloadMass;
             SEO_StageWindow.stageList = rebuilt;

@@ -5,7 +5,7 @@ A Kerbal Space Program 1.12.5 editor mod: given the payload, a target Δv, and a
 ```
 In-game name: Ship Engine Optimization
 Install as:   GameData/StagingEngineConfig
-Assembly:     StagingEngineConfig.dll (2.1.0.0)
+Assembly:     StagingEngineConfig.dll (2.2.1.0)
 ```
 
 A fork of [BComFly/ShipEngineOp](https://github.com/BComFly/ShipEngineOp): on top of 2.0.2 it replaces the automatic staging algorithm, fixes the per-stage mass model, and adds calculation caches.
@@ -24,12 +24,12 @@ A fork of [BComFly/ShipEngineOp](https://github.com/BComFly/ShipEngineOp): on to
 - **Engine blacklist** — exclude engines from automatic selection.
 - **Read Current Vessel** — read active stage numbers, vacuum Δv, TWR and mass, estimate payload, then optimise automatically.
 - **Compare plans** — preview engines, Δv, TWR, mass and estimated savings. Applying a plan updates the calculator only.
-- **Preserve stages** — the active stage count stays fixed by default. Select "Allow fewer active stages" to compare simpler plans.
+- **Retrofit / Redesign** — Retrofit keeps stages, fixed structure and, by default, original engines. Redesign allows new engine choices and optional adjacent merging.
 - **Fuel mass-ratio config** — wet/dry ratios per propellant live in a config file.
 
 ## Install
 
-1. Download **ShipEngineOp-2.1.0.zip** from [v2.1.0](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.1.0), not a source archive.
+1. Download **ShipEngineOp-2.2.1.zip** from [v2.2.1](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.1), not a source archive.
 2. Quit KSP. When upgrading, move the old `GameData/StagingEngineConfig` outside the game folder to avoid stale language files. Keep any custom propellant settings.
 3. Merge the archive's `GameData` folder into the KSP root. Check for `GameData/StagingEngineConfig/StagingEngineConfig.dll`.
 4. Start KSP and open the staging window in the VAB or SPH.
@@ -49,8 +49,8 @@ No hard dependency. With **RealFuels** / **SolverEngines** installed, the matchi
 
 - **Stages:** The reader uses `VesselDeltaV.OperatingStageInfo` and keeps powered stages with positive vacuum Δv. Stage numbers match the game and may skip numbers, e.g. 0, 3, 5.
 - **Payload:** Estimated from the upper engine and tank connections. If detection fails, the existing input stays in place. Check complex designs manually.
-- **Comparison:** The table aligns each preview with the original stages. Savings are the mass of the craft at import minus the estimated plan mass, not a prediction of flight performance.
-- **Constraints:** Enter a stage Δv or TWR target manually to lock it. The engine count limit is a maximum, not an exact count.
+- **Comparison:** Both columns show vacuum Δv and TWR at matching pressure. Ground launch uses surface pressure at liftoff and about 0.1 atm for upper stages. Vacuum maneuver uses vacuum throughout. Estimated savings appear only for comparable retrofits with matching payload, target and structure. This is not a trajectory simulation.
+- **Constraints:** TWR targets are minimums. Use Lock Δv to fix an allocation or Lock TWR to preserve a stage's individual floor. The engine count limit is a maximum.
 
 Candidate filter:
 
@@ -121,7 +121,7 @@ Two things to watch:
 
 ## Version
 
-Current release: [v2.1.0](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.1.0), assembly version `2.1.0.0`.
+Current release: [v2.2.1](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.1), assembly version `2.2.1.0`.
 
 ## License and provenance
 

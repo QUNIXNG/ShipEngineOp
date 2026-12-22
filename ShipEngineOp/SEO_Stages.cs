@@ -27,7 +27,7 @@ namespace ShipEngineOptimization
         public int constrainOp = 0; // 0 = constrain dv; 1 = constrain twr
         public int qtyFilter = 9;
         public bool filterT = false;
-        public bool strictMode = false;
+        public bool strictMode = true;
         public bool manualMode = false;
         public bool keepEngine = false;
         public bool includeInOp = false;
@@ -45,6 +45,39 @@ namespace ShipEngineOptimization
 
         /// <summary>Real KSP stage number for display.</summary>
         public int kspStage;
+        internal SEO_ShipReader.StageSnapshot original;
+        internal float ReferencePressure => SEO_OptimizationCache.GetAtmosphere(planetNameStr, altitude);
+        internal float fuelUsed;
+
+        // 不从候选库反查原船：径向、混装、限推发动机也使用 KSP 给出的整级性能。
+        private void SolveOriginal()
+        {
+            var row = original;
+            engineName = row.EngineName;
+            stageWeight = float.MaxValue;
+            ResetShipSpecs();
+            if (row.EngineCount < 1 || !(row.FixedMass >= 0 && row.PropellantMass > 0 && row.Mass > row.PropellantMass) ||
+                planetNameStr != Planetarium.fetch.Home.bodyName || !(additionalMass >= 0f)) return;
+            if (payloadMass == row.CarriedMass && additionalMass == 0f && targetDv == row.Dv)
+            {
+                stageWeight = row.Mass;
+                trueDv = row.Dv;
+                trueTwr = row.ReferenceTwr(ReferencePressure);
+                engineQty = row.EngineCount;
+                fuelUsed = row.PropellantMass;
+                return;
+            }
+            double exhaust = row.Dv / Math.Log(row.Mass / (double)(row.Mass - row.PropellantMass));
+            float twr = row.ReferenceTwr(ReferencePressure);
+            var point = StageMath.SolveFixed((double)payloadMass + additionalMass + row.FixedMass,
+                row.PropellantMass, exhaust, (double)twr * row.Mass / row.EngineCount, 0, targetDv, targetTwr, row.EngineCount);
+            if (point.Engines == 0 || (filterT && point.Engines > qtyFilter)) return;
+            engineQty = point.Engines;
+            stageWeight = point.Wet;
+            trueDv = point.Dv;
+            trueTwr = point.Twr;
+            fuelUsed = point.Fuel;
+        }
 
         // output
         public string engineName;
@@ -105,6 +138,28 @@ namespace ShipEngineOptimization
             altitude = (float)planet.atmosphereDepth;
         }
 
+        // 求解器按高度查气压；把参考压力换算成高度，应用后面板仍可手动微调。
+        internal bool SetMissionEnvironment(bool launch, bool ascent)
+        {
+            var body = FlightGlobals.Bodies.FirstOrDefault(b => b.bodyName == planetNameStr);
+            if (body == null || !(SEO_Main.standardAtm > 0f)) return false;
+            float top = (float)body.atmosphereDepth;
+            altitude = launch ? 0f : top;
+            if (ascent && top > 0f)
+            {
+                float low = 0f, high = top;
+                for (int i = 0; i < 22; i++)
+                {
+                    float mid = (low + high) / 2f;
+                    if (FlightGlobals.getStaticPressure(mid, body) > 0.1 * SEO_Main.standardAtm) low = mid;
+                    else high = mid;
+                }
+                altitude = low;
+            }
+            useVacuum = altitude >= top;
+            return true;
+        }
+
         internal void MatchEnvironment(StageConfig source)
         {
             planetNameStr = source.planetNameStr;
@@ -123,6 +178,12 @@ namespace ShipEngineOptimization
 
         public void GetBestEngine()
         {
+            fuelUsed = 0f;
+            if (original != null && lockEngine)
+            {
+                SolveOriginal();
+                return;
+            }
             if (!SEO_Main.engineData.ContainsKey(engineName))
             {
                 //Debug.Log("career avtivated");
@@ -157,7 +218,8 @@ namespace ShipEngineOptimization
                 shipSpecs = GetBestEngineSelection(truePayload, atm);
             }
 
-            if (shipSpecs.weightTotal == float.MaxValue || shipSpecs.weightTotal == 0)
+            if (!(shipSpecs.weightTotal > 0f && shipSpecs.weightTotal < float.MaxValue && shipSpecs.twr >= targetTwr)
+                || (filterT && shipSpecs.qtyEng > qtyFilter))
             {
                 if (!manualMode && !lockEngine) engineName = shipSpecs.Name ?? SEO_Main.emptyStr;
                 stageWeight = float.MaxValue;
@@ -171,6 +233,7 @@ namespace ShipEngineOptimization
 
                 trueDv = shipSpecs.dv;
                 trueTwr = shipSpecs.twr;
+                fuelUsed = shipSpecs.fuelMass;
             }
         }
 
@@ -185,7 +248,9 @@ namespace ShipEngineOptimization
 
 
             SEO_OptimizationCache.Selection cached;
-            if (SEO_OptimizationCache.TryGetSelection(atm, truePayload, targetDv, targetTwr, constrainOp, filterT, qtyFilter, strictMode, surfaceGravity, out cached))
+            // 固定结构和燃料上限随原船改变，不能复用自由设计的选型缓存。
+            if (original != null) return GetTopEngineList(SEO_StageWindow.selectedFuelGlobal).FirstOrDefault();
+            if (SEO_OptimizationCache.TryGetSelection(atm, truePayload, targetDv, targetTwr, constrainOp, filterT, qtyFilter, strictMode || lockTwr, surfaceGravity, out cached))
             {
                 return (cached.Name, cached.Weight, cached.Wdr, cached.WeightTotal, cached.Twr, cached.Dv, cached.FuelMass, cached.QtyEng);
             }
@@ -201,7 +266,7 @@ namespace ShipEngineOptimization
             stored.Dv = best.dv;
             stored.FuelMass = best.fuelMass;
             stored.QtyEng = best.qtyEng;
-            SEO_OptimizationCache.StoreSelection(atm, truePayload, targetDv, targetTwr, constrainOp, filterT, qtyFilter, strictMode, surfaceGravity, stored);
+            SEO_OptimizationCache.StoreSelection(atm, truePayload, targetDv, targetTwr, constrainOp, filterT, qtyFilter, strictMode || lockTwr, surfaceGravity, stored);
 
             return best;
         }
@@ -230,15 +295,45 @@ namespace ShipEngineOptimization
             var extra = SEO_Main.additionalWeight[engineName];
             float weight = data.weight + (extra.toggle ? extra.addiWeight : 0f);
             int reused = keepEngine ? nextStageEngineQty : 0;
-            var point = StageMath.Solve(truePayload - reused * weight, weight, performance.thrust,
-                SEO_Main.standardGravity * performance.isp, data.wdr, surfaceGravity, targetDv, targetTwr,
-                constrainOp == 1, strictMode,
+            // Δv 统一按真空比冲计；推力取点火参考气压，两者不可混用。
+            float exhaust = SEO_Main.standardGravity * GetIspAndThrust(engineName, data.internalName, 0f, data.modeIdx).isp;
+            StageMath.Point point;
+            if (original != null)
+            {
+                float structure = original.FixedMass - original.EngineMass;
+                if (!(structure >= -0.00001f && original.EngineMass > 0 && additionalMass >= 0))
+                    return (engineName, weight, data.wdr, float.MaxValue, 0, 0, 0, 0);
+                point = StageMath.SolveFixed(truePayload + Math.Max(0, structure), original.PropellantMass,
+                    exhaust, performance.thrust / surfaceGravity, weight, targetDv, targetTwr, 0);
+            }
+            else point = StageMath.Solve(truePayload - reused * weight, weight, performance.thrust,
+                exhaust, data.wdr, surfaceGravity, targetDv, targetTwr, constrainOp == 1, true,
                 minQty: Math.Max(1, reused));
             return (engineName, weight, data.wdr, point.Engines == 0 ? float.MaxValue : point.Wet,
                 point.Twr, point.Dv, point.Fuel, point.Engines);
         }
 
-
+        internal string PerformanceSummary()
+        {
+            float seaDv, seaTwr, vacuumTwr;
+            if (original != null && lockEngine)
+            {
+                seaDv = trueDv * original.DvAsl / original.Dv;
+                seaTwr = original.TwrAsl * original.Mass / stageWeight;
+                vacuumTwr = original.Twr * original.Mass / stageWeight;
+            }
+            else
+            {
+                if (!SEO_Main.engineData.TryGetValue(engineName, out var data)) return string.Empty;
+                var sea = GetIspAndThrust(engineName, data.internalName, 1f, data.modeIdx);
+                var vacuum = GetIspAndThrust(engineName, data.internalName, 0f, data.modeIdx);
+                seaDv = trueDv * sea.isp / vacuum.isp;
+                seaTwr = engineQty * sea.thrust / (stageWeight * surfaceGravity);
+                vacuumTwr = engineQty * vacuum.thrust / (stageWeight * surfaceGravity);
+            }
+            return Localizer.Format("#LOC_SHIPENGOP_planDetail", seaDv.ToString("F0"), seaTwr.ToString("F2"),
+                trueDv.ToString("F0"), vacuumTwr.ToString("F2"), fuelUsed.ToString("F3"));
+        }
         //float GetIsp(string internalName, float atm, int modeIdx)
         //{
         //    var part = PartLoader.LoadedPartsList.FirstOrDefault(p => p.name == internalName);

@@ -5,7 +5,7 @@ Kerbal Space Program 1.12.5 的编辑器辅助模组：给定载荷、目标 Δv
 ```
 游戏内名称：分级和发动机构型优化
 安装目录：  GameData/StagingEngineConfig
-程序集：    StagingEngineConfig.dll（2.1.0.0）
+程序集：    StagingEngineConfig.dll（2.2.1.0）
 ```
 
 本仓库是 [BComFly/ShipEngineOp](https://github.com/BComFly/ShipEngineOp) 的 fork：在 2.0.2 基础上换掉了自动分级算法、修正了逐级质量模型、加入计算缓存，详见[本 fork 的改动](#本-fork-的改动)。
@@ -24,12 +24,12 @@ Kerbal Space Program 1.12.5 的编辑器辅助模组：给定载荷、目标 Δv
 - **发动机黑名单**：把不想参与自动选择的发动机排除。
 - **读取当前飞船**：读取有效动力级的级号、真空 Δv、推重比和质量，估算载荷后自动优化。
 - **逐级对比**：预览方案的发动机、Δv、推重比、质量和预计减重。应用方案只更新计算器。
-- **保留分级**：默认保持工作级数。需要比较更少级数时，勾选「允许减少工作级数」。
+- **原船优化 / 全新设计**：前者保留分级和固定结构，默认沿用原发动机；后者可重新选型，支持「允许相邻合并」。
 - **燃料质量比配置**：不同燃料类型的湿重/干重比写在配置文件里，可按需修改。
 
 ## 安装
 
-1. 从 [v2.1.0 发布页](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.1.0) 下载 **ShipEngineOp-2.1.0.zip**，不要选源码包。
+1. 从 [v2.2.1 发布页](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.1) 下载 **ShipEngineOp-2.2.1.zip**，不要选源码包。
 2. 退出游戏。升级前把原来的 `GameData/StagingEngineConfig` 移到游戏目录外备份，以免旧语言文件残留。自定义过燃料配置的玩家请保留自己的改动。
 3. 将压缩包里的 `GameData` 合并到游戏根目录，确认插件路径是 `GameData/StagingEngineConfig/StagingEngineConfig.dll`。
 4. 启动游戏，在飞行器装配大楼或航天器机库打开分级窗口。
@@ -49,8 +49,8 @@ Kerbal Space Program 1.12.5 的编辑器辅助模组：给定载荷、目标 Δv
 
 - **分级**：读取游戏的 `VesselDeltaV.OperatingStageInfo`，保留有正真空 Δv 的动力级。级号沿用游戏编号，可以跳号，例如 0、3、5。
 - **载荷**：根据顶级发动机和油箱的连接关系估算。无法识别时保留原输入；复杂结构请手动核对。
-- **对比表**：按原级号展示现状和预览结果。预计减重是读取时的整船质量减去方案估算质量，不代表实际飞行性能。
-- **限制条件**：在分级详情里手动输入目标 Δv 或推重比可固定该目标。发动机数量限制是上限，不是指定数量。
+- **对比表**：两侧都用真空 Δv，推重比按相同参考气压比较。地面发射时起飞级用地表气压，上面级按约 0.1 标准大气压估算；真空机动时各级按真空估算。仅在原船优化且载荷、目标和结构等条件可比时显示预计减重。不模拟入轨。
+- **限制条件**：输入的推重比是下限。用「锁 Δv」固定分配，用「锁推重比」保留单级下限。发动机数量限制是上限。
 
 候选发动机的过滤规则：
 
@@ -121,7 +121,7 @@ csc /nologo /target:library /platform:anycpu /optimize+ /langversion:latest `
 
 ## 版本
 
-当前发布版 [v2.1.0](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.1.0)，程序集版本为 `2.1.0.0`。
+当前发布版 [v2.2.1](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.1)，程序集版本为 `2.2.1.0`。
 
 ## 许可与来源
 

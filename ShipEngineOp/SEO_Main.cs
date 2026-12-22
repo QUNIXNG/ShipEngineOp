@@ -37,7 +37,7 @@ namespace ShipEngineOptimization
         public static Rect numWndRect = new Rect(600, 200, dvWndWidth, indiWndHeight);
         public static Rect engineWndRect = new Rect(400, 400, 250, 300);
         public static Rect planetWndRect = new Rect(400, 400, 100, 100);
-        public static Rect StageWndRect = new Rect(400, 200, 600, 300);
+        public static Rect StageWndRect = new Rect(20, 20, 990, 850);
         public static Rect StageEngWndRect = new Rect(400, 400, 300, 600);
         public static Rect PropellantSettingWndRect = new Rect(400, 400, 300, 400);
         public static Rect EngineSettingWndRect = new Rect(400, 400, 500, 300);
@@ -156,7 +156,7 @@ namespace ShipEngineOptimization
             }
             if (showStageWindow)
             {
-                StageWndRect = GUILayout.Window(9013, StageWndRect, SEO_StageWindow.DrawStageWindow, Localizer.Format("#LOC_SHIPENGOP_stageWindowTitle"));
+                StageWndRect = SEO_StageWindow.ShowWindow(StageWndRect);
             }
             if (showStageEngWindow)
             {
@@ -861,7 +861,7 @@ namespace ShipEngineOptimization
             Debug.Log($"[ShipEngineOp] Successfully loaded {resourceDensities.Count} resource densities (handling duplicates).");
         }
 
-        public static void GetAtm(IHasAtmData element)
+        public static void GetAtm(IHasAtmData element, bool lockAltitude = false)
         {
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(new GUIContent(element.planetNameStr, Localizer.Format("#LOC_SHIPENGOP_tooltips_selectPlanet")), GUILayout.Width(80)))
@@ -880,9 +880,16 @@ namespace ShipEngineOptimization
 
             float maxAltitude = (float)planet.atmosphereDepth;
 
-            element.altitude = Mathf.Clamp(element.altitude, 0, maxAltitude);
-            float processedAlt = GUILayout.HorizontalSlider(Mathf.Sqrt(element.altitude), 0f, Mathf.Sqrt(maxAltitude), GUILayout.Width(80));
-            element.altitude = processedAlt * processedAlt;
+            // 只在拖动时回写，避免开方再平方的舍入误差使已应用方案失效。
+            float altitude = lockAltitude ? 0f : Mathf.Clamp(element.altitude, 0f, maxAltitude);
+            float sliderValue = Mathf.Sqrt(altitude);
+            bool wasEnabled = GUI.enabled;
+            GUI.enabled = wasEnabled && !lockAltitude;
+            float processedAlt = GUILayout.HorizontalSlider(sliderValue, 0f, Mathf.Sqrt(maxAltitude), GUILayout.Width(80));
+            GUI.enabled = wasEnabled;
+            if (!lockAltitude && processedAlt != sliderValue)
+                altitude = Mathf.Clamp(processedAlt * processedAlt, 0f, maxAltitude);
+            if (element.altitude != altitude) element.altitude = altitude;
 
             GUILayout.Label((element.altitude / 1000).ToString("G3") + " km");
             GUILayout.EndHorizontal();

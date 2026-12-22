@@ -87,6 +87,7 @@
     <Compile Include="SEO_ShipReader.cs" />
     <Compile Include="SEO_AutoStageOptimizer.cs" />
     <Compile Include="SEO_StageMath.cs" />
+    <Compile Include="SEO_MissionPlan.cs" />
     <Compile Include="SEO_OptimizationCache.cs" />
     <Compile Include="SEO_Main.cs" />
     <Compile Include="SEO_GraphWindow.cs" />
@@ -94,6 +95,7 @@
     <Compile Include="SEO_pso.cs" />
     <Compile Include="SEO_Stages.cs" />
     <Compile Include="SEO_StageWindow.cs" />
+    <Compile Include="SEO_StageTools.cs" />
   </ItemGroup>
   <ItemGroup />
   <ItemGroup>

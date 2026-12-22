@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace ShipEngineOptimization
 {
-    public class SEO_StageWindow
+    public partial class SEO_StageWindow
     {
         public static List<StageConfig> stageList = new List<StageConfig>();
         public static Vector2 scrollPosition_fuelGlobal = Vector2.zero;
@@ -35,6 +35,8 @@ namespace ShipEngineOptimization
         private static Vector2 comparisonScroll;
         public static bool simplifyStages;
         /// <summary>Total delta-v the optimizer has to distribute across the selected stages.</summary>
+        private static MissionPlan.Mode missionMode = MissionPlan.Mode.GroundLaunch;
+        private const float MinimumLaunchTwr = 1.2f;
         public static float targetTotalDv;
         /// <summary>Keep each stage's own TWR target instead of copying the first stage's.</summary>
         public static bool perStageTwr = true;
@@ -58,7 +60,7 @@ namespace ShipEngineOptimization
             Recommendation preview = recommendations.Count > 0 ? recommendations[Mathf.Clamp(selectedRecommendation, 0, recommendations.Count - 1)] : null;
             float comparisonMass = preview != null ? preview.Mass : (resultValid ? optimizedMass : 0f);
             GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(560f));
-
+            GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_compareHint"));
             GUILayout.BeginHorizontal();
             GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_table_stage"), GUILayout.Width(28f));
             GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_table_dv"), GUILayout.Width(94f));
@@ -81,18 +83,30 @@ namespace ShipEngineOptimization
                 float newMass = hasPreview ? preview.Stages[i].stageWeight : (hasResult ? stageList[i].stageWeight : 0f);
                 string newEngine = hasPreview ? preview.Stages[i].engineName : (hasResult ? stageList[i].engineName : string.Empty);
                 bool showResult = hasResult || hasPreview;
+                var planStage = hasPreview ? preview.Stages[i] : stageList[i];
+                float beforeTwr = snapshot.ReferenceTwr(planStage.ReferencePressure);
+                string detail = Localizer.Format("#LOC_SHIPENGOP_stageDetail", snapshot.DvAsl.ToString("F0"),
+                    snapshot.TwrAsl.ToString("F2"), snapshot.Dv.ToString("F0"), snapshot.Twr.ToString("F2"),
+                    snapshot.PropellantMass.ToString("F3"), snapshot.FixedMass.ToString("F3"));
+                if (showResult) detail += "\n" + planStage.PerformanceSummary();
 
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(snapshot.Stage.ToString(), GUILayout.Width(28f));
+                GUILayout.Label(new GUIContent(snapshot.Stage.ToString(), detail), GUILayout.Width(28f));
                 GUILayout.Label(previewRemoved ? Localizer.Format("#LOC_SHIPENGOP_stageRemoved") : (showResult ? FormatDelta(snapshot.Dv, newDv, "F0") : snapshot.Dv.ToString("F0")), GUILayout.Width(94f));
-                GUILayout.Label(previewRemoved ? Localizer.Format("#LOC_SHIPENGOP_stageRemoved") : (showResult ? FormatDelta(snapshot.Twr, newTwr, "F2") : snapshot.Twr.ToString("F2")), GUILayout.Width(80f));
-                GUILayout.Label(previewRemoved ? Localizer.Format("#LOC_SHIPENGOP_stageRemoved") : (showResult ? FormatDelta(snapshot.Mass, newMass, "G3") : snapshot.Mass.ToString("G3")), GUILayout.Width(86f));
+                GUILayout.Label(previewRemoved ? "—" : (showResult ? FormatDelta(beforeTwr, newTwr, "F2") : beforeTwr.ToString("F2")), GUILayout.Width(80f));
+                GUILayout.Label(previewRemoved ? "—" : (showResult ? FormatDelta(snapshot.Mass, newMass, "G3") : snapshot.Mass.ToString("G3")), GUILayout.Width(86f));
 
                 int newEngineCount = hasPreview ? preview.Stages[i].engineQty : (hasResult ? stageList[i].engineQty : 0);
-                string engineText = EngineCell(snapshot.EngineName, newEngine);
-                if (snapshot.EngineCount > 0) engineText += " × " + snapshot.EngineCount;
-                if (showResult && newEngineCount > 0) engineText += " → " + newEngineCount;
-                GUILayout.Label(previewRemoved ? Localizer.Format("#LOC_SHIPENGOP_stageRemoved") : engineText, GUILayout.Width(190f));
+                string engineText = Shorten(snapshot.EngineName) + " × " + snapshot.EngineCount;
+                if (showResult && newEngineCount > 0 && (newEngine != snapshot.EngineName || newEngineCount != snapshot.EngineCount))
+                    engineText += " → " + Shorten(newEngine) + " × " + newEngineCount;
+                if (previewRemoved)
+                {
+                    var plan = preview != null ? preview.Stages : stageList.ToArray();
+                    var next = plan.Skip(i + 1).FirstOrDefault(s => s.targetDv > 0f);
+                    engineText = next == null ? "—" : snapshot.Stage + " → " + next.kspStage;
+                }
+                GUILayout.Label(new GUIContent(engineText, detail), GUILayout.Width(190f));
                 GUILayout.EndHorizontal();
             }
 
@@ -122,9 +136,9 @@ namespace ShipEngineOptimization
             selectedRecommendation = Mathf.Clamp(selectedRecommendation, 0, recommendations.Count - 1);
             Recommendation current = recommendations[selectedRecommendation];
             GUILayout.BeginHorizontal();
-            GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_recommendationSummary",
-                selectedRecommendation + 1, recommendations.Count, current.ActiveStages, current.Mass.ToString("G4"),
-                (current.BaselineMass - current.Mass).ToString("G4")), GUILayout.Width(410f));
+            string summary = current.BaselineMass > 0 ? "#LOC_SHIPENGOP_recommendationSummary" : "#LOC_SHIPENGOP_designSummary";
+            GUILayout.Label(Localizer.Format(summary, selectedRecommendation + 1, recommendations.Count,
+                current.ActiveStages, current.Mass.ToString("G4"), (current.BaselineMass - current.Mass).ToString("G4")), GUILayout.Width(370f));
             if (GUILayout.Button("<", GUILayout.Width(24f))) selectedRecommendation = (selectedRecommendation + recommendations.Count - 1) % recommendations.Count;
             if (GUILayout.Button(">", GUILayout.Width(24f))) selectedRecommendation = (selectedRecommendation + 1) % recommendations.Count;
             if (GUILayout.Button(Localizer.Format("#LOC_SHIPENGOP_applyRecommendation"), GUILayout.Width(130f)))
@@ -148,13 +162,27 @@ namespace ShipEngineOptimization
         private static readonly Color vacuumTint = new Color(0.42f, 0.70f, 1f);
         private static readonly Color atmosphereTint = new Color(1f, 0.76f, 0.38f);
 
-        private static string EngineCell(string current, string recommended)
+        private static void SetDesignMode(bool retrofit)
         {
-            string before = string.IsNullOrEmpty(current) ? "-" : Shorten(current);
-            if (string.IsNullOrEmpty(recommended) || recommended == current) return before;
-            return before + " → " + Shorten(recommended);
+            for (int i = 0; i < stageList.Count; i++)
+            {
+                var stage = stageList[i];
+                stage.original = retrofit ? currentSnapshots[i] : null;
+                stage.lockEngine = retrofit;
+                stage.manualMode = stage.keepEngine = false;
+                if (retrofit)
+                {
+                    stage.targetDv = stage.original.Dv;
+                    stage.includeInOp = true;
+                    stage.SetPlanet(Planetarium.fetch.Home.bodyName);
+                    stage.SetMissionEnvironment(missionMode == MissionPlan.Mode.GroundLaunch && i == 0,
+                        missionMode == MissionPlan.Mode.GroundLaunch && i > 0);
+                }
+            }
+            SEO_Main.showStageEngWindow = false;
+            cachedSignature = resultSignature = null;
+            SetStatus("#LOC_SHIPENGOP_inputsChanged");
         }
-
         /// <summary>Drop the quoted suffix so long part titles fit on one row.</summary>
         private static string Shorten(string title)
         {
@@ -190,7 +218,7 @@ namespace ShipEngineOptimization
                 SetStatus("#LOC_SHIPENGOP_readFailed");
                 return;
             }
-            if (!SEO_ShipReader.ApplyToStageList(rows, payload))
+            if (!SEO_ShipReader.ApplyToStageList(rows, payload, missionMode == MissionPlan.Mode.GroundLaunch))
             {
                 SetStatus("#LOC_SHIPENGOP_payloadUnknown");
                 return;
@@ -199,6 +227,7 @@ namespace ShipEngineOptimization
             currentSnapshots = rows;
             currentTotalMass = mass;
             targetTotalDv = rows.Sum(s => s.Dv);
+            perStageTwr = true;
             scrollPosition_stages = Vector2.zero;
             comparisonScroll = Vector2.zero;
             SEO_Main.showStageEngWindow = false;
@@ -233,6 +262,10 @@ namespace ShipEngineOptimization
                 stageList.Add(new StageConfig());
             }
 
+            Rect rect = SEO_Main.StageWndRect;
+            // 固定内容区，标题栏和右下角手柄不参与滚动。
+            GUILayout.BeginArea(new Rect(8f, 23f, rect.width - 16f, rect.height - 48f));
+            windowScroll = GUILayout.BeginScrollView(windowScroll, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             bool wasEnabled = GUI.enabled;
             GUI.enabled = wasEnabled && !operationRunning;
             GUILayout.BeginHorizontal();
@@ -257,6 +290,13 @@ namespace ShipEngineOptimization
 
             GUILayout.Label(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_quickStart"), Localizer.Format("#LOC_SHIPENGOP_tooltips_quickStart")), GUILayout.Width(560f));
 
+            bool retrofit = stageList[0].original != null;
+            if (currentSnapshots.Count > 0)
+            {
+                int mode = GUILayout.SelectionGrid(retrofit ? 0 : 1, new[] { Localizer.Format("#LOC_SHIPENGOP_retrofit"),
+                    Localizer.Format("#LOC_SHIPENGOP_redesign") }, 2, GUILayout.Width(310f));
+                if ((mode == 0) != retrofit) SetDesignMode(retrofit = mode == 0);
+            }
             RefreshStageSummaryCache();
             bool showCraft = currentSnapshots.Count > 0 && !resultValid;
             float totalDv = showCraft ? currentSnapshots.Sum(s => s.Dv) : cachedDv;
@@ -290,11 +330,27 @@ namespace ShipEngineOptimization
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
+            int modeSelection = GUILayout.SelectionGrid(missionMode == MissionPlan.Mode.GroundLaunch ? 0 : 1,
+                new[] { Localizer.Format("#LOC_SHIPENGOP_missionGround"), Localizer.Format("#LOC_SHIPENGOP_missionVacuum") }, 2, GUILayout.Width(310f));
+            MissionPlan.Mode selectedMode = modeSelection == 0 ? MissionPlan.Mode.GroundLaunch : MissionPlan.Mode.VacuumManeuver;
+            if (selectedMode != missionMode)
+            {
+                missionMode = selectedMode;
+                bool surface = missionMode == MissionPlan.Mode.GroundLaunch;
+                for (int i = 0; i < stageList.Count; i++) stageList[i].SetMissionEnvironment(surface && i == 0, surface && i > 0);
+                RefreshStageSummaryCache();
+                SetStatus("#LOC_SHIPENGOP_inputsChanged");
+            }
             bool perStageTwrNow = GUILayout.Toggle(perStageTwr,
                 new GUIContent(Localizer.Format("#LOC_SHIPENGOP_perStageTwr"), Localizer.Format("#LOC_SHIPENGOP_tooltips_perStageTwr")));
             if (perStageTwrNow != perStageTwr) perStageTwr = perStageTwrNow;
-            simplifyStages = GUILayout.Toggle(simplifyStages, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_simplifyStages"), Localizer.Format("#LOC_SHIPENGOP_tooltips_simplifyStages")));
+            if (!retrofit) simplifyStages = GUILayout.Toggle(simplifyStages, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_simplifyStages"), Localizer.Format("#LOC_SHIPENGOP_tooltips_simplifyStages")));
             GUILayout.EndHorizontal();
+            bool groundMode = missionMode == MissionPlan.Mode.GroundLaunch;
+            string conditions = groundMode
+                ? Localizer.Format("#LOC_SHIPENGOP_missionGroundInfo", MinimumLaunchTwr.ToString("F1"))
+                : Localizer.Format("#LOC_SHIPENGOP_missionVacuumInfo");
+            GUILayout.Label(new GUIContent(conditions, groundMode ? Localizer.Format("#LOC_SHIPENGOP_missionGroundTip") : conditions), GUILayout.Width(560f));
 
             GUILayout.BeginHorizontal();
             GUILayout.Box(Localizer.Format("#LOC_SHIPENGOP_stageWindow_selectedStages") + " " + CachedSelectedStageList());
@@ -309,17 +365,15 @@ namespace ShipEngineOptimization
             GUILayout.EndHorizontal();
 
             GUILayout.Space(6);
-            GUILayout.BeginVertical();
-
-        //Stage List Starts
-            scrollPosition_stages = GUILayout.BeginScrollView(scrollPosition_stages, GUILayout.Width(600), GUILayout.Height(360));
+            GUILayout.BeginHorizontal(GUILayout.Height(Mathf.Max(275f, rect.height - 485f)));
+            scrollPosition_stages = GUILayout.BeginScrollView(scrollPosition_stages, GUILayout.Width(615f), GUILayout.ExpandHeight(true));
 
             // Draw top stage first, matching the comparison table and the rocket itself.
             for (int drawIndex = stageList.Count - 1; drawIndex >= 0; drawIndex--)
             {
                 StageConfig stage = stageList[drawIndex];
                 GUILayout.BeginHorizontal(GUILayout.Width(580)); // Begin stage title
-                if (stageList.Count > 1)
+                if (!retrofit && stageList.Count > 1)
                 {
                     if (GUILayout.Button("-", GUILayout.Width(20)))
                     {
@@ -340,37 +394,31 @@ namespace ShipEngineOptimization
 
                         GUILayout.BeginHorizontal();
                 GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_stageWindow_desiredDv"), GUILayout.Width(inputLabelWidth));
-                string targetDvStr = GUILayout.TextField(stage.targetDv.ToString("F0"), 6, GUILayout.Width(inputWidth));
-                float typedDvValue;
-                if (float.TryParse(targetDvStr, out typedDvValue) && Mathf.Abs(typedDvValue - stage.targetDv) >= 0.5f)
-                {
-                    // Editing the box by hand pins the stage, same as typing in the table.
+                string shownStageDv = stage.targetDv.ToString("F0");
+                string targetDvStr = GUILayout.TextField(shownStageDv, 6, GUILayout.Width(inputWidth));
+                if (targetDvStr != shownStageDv && float.TryParse(targetDvStr, out float typedDvValue))
                     stage.targetDv = Mathf.Max(1f, Mathf.Round(typedDvValue));
-                    stage.lockDv = true;
-                }
                         GUILayout.EndHorizontal();
 
                         GUILayout.BeginHorizontal();
                 GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_stageWindow_desiredTwr"), GUILayout.Width(inputLabelWidth));
-                string targetTwrStr = GUILayout.TextField(stage.targetTwr.ToString("F2"), 6, GUILayout.Width(inputWidth));
-                float typedTwrValue;
-                if (float.TryParse(targetTwrStr, out typedTwrValue) && typedTwrValue > 0f &&
-                    Mathf.Abs(typedTwrValue - stage.targetTwr) >= 0.005f)
-                {
+                string shownStageTwr = stage.targetTwr.ToString("F2");
+                string targetTwrStr = GUILayout.TextField(shownStageTwr, 6, GUILayout.Width(inputWidth));
+                if (targetTwrStr != shownStageTwr && float.TryParse(targetTwrStr, out float typedTwrValue) && typedTwrValue > 0f)
                     stage.targetTwr = Mathf.Max(0.01f, Mathf.Round(typedTwrValue * 100f) / 100f);
-                    stage.lockTwr = true;
-                }
                         GUILayout.EndHorizontal();
 
                         GUILayout.BeginHorizontal();
                 GUILayout.Label(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_extraMass"), Localizer.Format("#LOC_SHIPENGOP_tooltips_extraMass")), GUILayout.Width(inputLabelWidth));
-                string addiMassStr = GUILayout.TextField(stage.additionalMass.ToString(stage.additionalMass == 0 ? "F2" : ""), 7, GUILayout.Width(inputWidth));
-                float.TryParse(addiMassStr, out stage.additionalMass);
+                string shownMass = stage.additionalMass.ToString(stage.additionalMass == 0 ? "F2" : "");
+                string addiMassStr = GUILayout.TextField(shownMass, 7, GUILayout.Width(inputWidth));
+                if (addiMassStr != shownMass && float.TryParse(addiMassStr, out float typedMass))
+                    stage.additionalMass = typedMass;
                         GUILayout.EndHorizontal();
 
                         GUILayout.BeginHorizontal();
                 //stage.strictMode = GUILayout.Toggle(stage.strictMode, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_strictMode"), Localizer.Format("#LOC_SHIPENGOP_tooltips_strictMode")));
-                stage.constrainOp = SetConstrain(stage.constrainOp);
+                DrawStageLock(stage);
                         GUILayout.EndHorizontal();
 
                         GUILayout.BeginHorizontal();
@@ -383,7 +431,7 @@ namespace ShipEngineOptimization
                         GUILayout.EndHorizontal();
 
                 GUILayout.Space(3);
-                SEO_Main.GetAtm(stage);
+                SEO_Main.GetAtm(stage, groundMode && drawIndex == 0);
 
                     GUILayout.EndVertical(); // End left side
 
@@ -392,8 +440,13 @@ namespace ShipEngineOptimization
                     GUILayout.BeginVertical(GUILayout.Width(320)); // Begin right side
 
                         GUILayout.BeginHorizontal();
-                stage.manualMode = GUILayout.Toggle(stage.manualMode, Localizer.Format("#LOC_SHIPENGOP_stageWindow_manualMode"));
-                stage.keepEngine = GUILayout.Toggle(stage.keepEngine, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_keepEngine"), Localizer.Format("#LOC_SHIPENGOP_tooltips_asparagusStaging")));
+                if (retrofit)
+                {
+                    stage.lockEngine = GUILayout.Toggle(stage.lockEngine, Localizer.Format("#LOC_SHIPENGOP_originalEngine"));
+                    if (stage.lockEngine) stage.manualMode = false;
+                }
+                if (!stage.lockEngine) stage.manualMode = GUILayout.Toggle(stage.manualMode, Localizer.Format("#LOC_SHIPENGOP_stageWindow_manualMode"));
+                if (!retrofit) stage.keepEngine = GUILayout.Toggle(stage.keepEngine, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_keepEngine"), Localizer.Format("#LOC_SHIPENGOP_tooltips_asparagusStaging")));
                         GUILayout.EndHorizontal();
 
                 if (drawIndex == stageList.Count - 1)
@@ -423,7 +476,7 @@ namespace ShipEngineOptimization
                         GUILayout.BeginHorizontal(); // Begin right side columns
                             GUILayout.BeginVertical(GUILayout.Width(160)); // Begin right side column 1
 
-                stage.strictMode = GUILayout.Toggle(stage.strictMode, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_strictMode"), Localizer.Format("#LOC_SHIPENGOP_tooltips_strictMode")));
+                GUILayout.Label(Localizer.Format("#LOC_SHIPENGOP_estimate"));
                 GUILayout.Space(3);
                 if (stage.stageWeight != float.MaxValue)
                 {
@@ -451,7 +504,7 @@ namespace ShipEngineOptimization
                             GUILayout.BeginVertical(); // Begin right side column 2
                     
             stage.includeInOp = GUILayout.Toggle(stage.includeInOp, new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_includeInOp"), Localizer.Format("#LOC_SHIPENGOP_tooltips_includeOptimizing")));
-            if (GUILayout.Button(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_splitStage"), Localizer.Format("#LOC_SHIPENGOP_tooltips_automaticSplit")), GUILayout.Width(100), GUILayout.Height(60)))
+                if (!retrofit && GUILayout.Button(new GUIContent(Localizer.Format("#LOC_SHIPENGOP_stageWindow_splitStage"), Localizer.Format("#LOC_SHIPENGOP_tooltips_automaticSplit")), GUILayout.Width(100), GUILayout.Height(60)))
             {
                 StartOptimization(CoSplitSelectedStage(stage));
             }
@@ -466,7 +519,7 @@ namespace ShipEngineOptimization
                 GUILayout.Space(5);
             }
 
-            if (GUILayout.Button("+"))
+            if (!retrofit && GUILayout.Button("+"))
             {
                 stageList.Add(new StageConfig { kspStage = stageList.Max(s => s.kspStage) + 1 });
                 ForgetComparison();
@@ -474,11 +527,13 @@ namespace ShipEngineOptimization
 
 
             GUILayout.EndScrollView();
-            GUILayout.EndVertical();
+            DrawDvCalculator();
+            GUILayout.EndHorizontal();
             GUI.enabled = wasEnabled;
-
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
             SEO_Main.DrawToolTip();
-            GUI.DragWindow();
+            DrawWindowGrip(rect);
         }
 
         public static void DrawStageEngineWindow(int windowID)
@@ -545,23 +600,6 @@ namespace ShipEngineOptimization
             GUILayout.EndVertical();
 
             GUI.DragWindow();
-        }
-
-        static int SetConstrain(int oldConstrain)
-        {
-            GUIContent[] constrainGrid = new GUIContent[]
-            {
-                new GUIContent(SEO_GraphWindow.constrainOpStr[0], Localizer.Format("#LOC_SHIPENGOP_tooltips_constrainDv")),
-                new GUIContent(SEO_GraphWindow.constrainOpStr[1], Localizer.Format("#LOC_SHIPENGOP_tooltips_constrainTwr"))
-            };
-            //int xSelection = GUILayout.SelectionGrid(oldConstrain, SEO_GraphWindow.constrainOpStr, 2);
-            int xSelection = GUILayout.SelectionGrid(oldConstrain, constrainGrid, 2);
-            if (xSelection != oldConstrain)
-            {
-                return xSelection;
-            }
-
-            return oldConstrain;
         }
 
         /// <summary>
@@ -737,136 +775,179 @@ namespace ShipEngineOptimization
             }
         }
 
-        /// <summary>Auto-optimize every stage marked "include in optimization".</summary>
-        /// <summary>Search allocations on copies and retain feasible stage-count recommendations.</summary>
+        // 计算链以点火顺序排列。数组下标 0 是底级，不是游戏中的 0 级。
         private static IEnumerator CoOptimizeSelectedStages()
         {
             operationLabel = Localizer.Format("#LOC_SHIPENGOP_stageWindow_optimizeStaging");
-            var editorStages = stageList;
             RefreshStageSummaryCache();
+            var editorStages = stageList;
             int start = ComputeStageSignature();
-            var sourceStages = editorStages.Select(s => s.Copy()).ToList();
             recommendations.Clear();
             optimizationMessage = string.Empty;
             recommendationSignature = start;
+            var source = stageList.Select(s => s.Copy()).ToList();
+            bool retrofit = source.Any(s => s.original != null);
             yield return null;
 
-            List<StageConfig> selected = sourceStages.Where(s => s.includeInOp).ToList();
-            List<StageConfig> optimizable = selected.Where(s => !s.lockDv).ToList();
-            float lockedDv = selected.Where(s => s.lockDv).Sum(s => s.targetDv);
-            if (optimizable.Count == 0)
+            var selected = source.Where(s => s.includeInOp).ToList();
+            if (!selected.Any(s => !s.lockDv))
             {
-                optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_optimizeNoStages");
+                SetStatus("#LOC_SHIPENGOP_optimizeNoStages");
                 yield break;
             }
-
-            float totalDv = (targetTotalDv > 0f ? targetTotalDv : selected.Sum(s => s.targetDv)) - lockedDv;
-            if (!(totalDv >= AutoStageOptimizer.MinStageDv * (simplifyStages ? 1 : optimizable.Count) && totalDv < float.MaxValue))
+            bool ground = missionMode == MissionPlan.Mode.GroundLaunch;
+            var active = source.Where(s => s.targetDv > 0f || s.includeInOp).ToList();
+            if (ground && !active[0].includeInOp)
             {
-                optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_optimizeInvalidDv");
-                recommendations.Clear();
+                SetStatus("#LOC_SHIPENGOP_selectLaunch");
                 yield break;
             }
-
-            foreach (StageConfig stage in optimizable)
+            float budget = targetTotalDv > 0f ? targetTotalDv : selected.Sum(s => s.targetDv);
+            float freeDv = budget - selected.Where(s => s.lockDv).Sum(s => s.targetDv);
+            if (!(freeDv > 0f && freeDv < float.MaxValue))
             {
-                stage.constrainOp = 0;
-                if (!perStageTwr && !stage.lockTwr && stage != optimizable.First())
-                {
-                    stage.targetTwr = optimizable.First().targetTwr;
-                    stage.MatchEnvironment(optimizable.First());
-                }
+                SetStatus("#LOC_SHIPENGOP_optimizeInvalidDv");
+                yield break;
             }
-
-            float originalMass = currentSnapshots.Count > 0 ? currentTotalMass : GetTotalWeight(sourceStages);
-            bool hasFeasible = false;
             var found = new List<Recommendation>();
-            int minimumKept = simplifyStages ? 1 : optimizable.Count;
-            for (int keptCount = minimumKept; keptCount <= optimizable.Count; keptCount++)
+            bool hasBudget = false, hasFeasible = false, launchFailure = false;
+            bool comparable = retrofit && source.All(s => s.original != null && s.includeInOp && s.additionalMass == 0f &&
+                s.planetNameStr == Planetarium.fetch.Home.bodyName) && SEO_Main.payload == source.Last().original.CarriedMass &&
+                Math.Abs(source[0].original.Mass - currentTotalMass) < 0.001f && Math.Abs(source.Sum(s => s.original.Dv) - budget) < 0.05f;
+            foreach (bool[] keep in MissionPlan.KeepMasks(active.Count, !retrofit && simplifyStages))
             {
                 if (optimizationCancelled || editorStages != stageList || start != ComputeStageSignature()) yield break;
-                if (totalDv < keptCount * AutoStageOptimizer.MinStageDv) continue;
-                if (optimizable.Skip(keptCount).Any(s => s.lockEngine || s.lockTwr || s.keepEngine || s.manualMode)) continue;
+                int merge = Array.IndexOf(keep, false);
+                if (merge >= 0 && (!CanMerge(active[merge]) || !CanMerge(active[merge + 1]) ||
+                    active[merge - 1].keepEngine || active[merge].additionalMass != 0f)) continue;
 
-                var candidate = sourceStages.Select(s => s.Copy()).ToList();
-                var candidateOpt = candidate.Where(s => s.includeInOp && !s.lockDv).ToList();
-                foreach (StageConfig stage in candidateOpt)
+                var candidate = source.Select(s => s.Copy()).ToList();
+                var removed = new bool[source.Count];
+                double[] seed = MissionPlan.MergeAllocation(keep, active.Select(s => (double)s.targetDv).ToArray());
+                if (seed == null) continue;
+                var working = new List<StageConfig>();
+                for (int i = 0; i < active.Count; i++)
                 {
-                    stage.targetDv = candidateOpt.IndexOf(stage) == 0 ? totalDv : 0f;
+                    int row = source.IndexOf(active[i]);
+                    var stage = candidate[row];
+                    if (!keep[i])
+                    {
+                        removed[row] = true;
+                        stage.includeInOp = false;
+                        stage.targetDv = 0f;
+                        continue;
+                    }
+                    working.Add(stage);
+                    if (stage.includeInOp) stage.targetDv = (float)seed[i];
+                }
+                var adjustable = new List<StageConfig>();
+                var floors = new List<float>();
+                bool valid = true;
+                for (int i = 0; i < working.Count; i++)
+                {
+                    var stage = working[i];
+                    bool launch = ground && i == 0;
+                    if (!stage.SetMissionEnvironment(launch, ground && i > 0)) { valid = false; break; }
+                    if (!stage.includeInOp) continue;
                     stage.constrainOp = 0;
-                    if (!perStageTwr && !stage.lockTwr && stage != candidateOpt.First())
-                        stage.MatchEnvironment(candidateOpt.First());
+                    stage.strictMode = true;
+                    if (launch) stage.targetTwr = Math.Max(stage.targetTwr, MinimumLaunchTwr);
+                    if (!perStageTwr && !stage.lockTwr)
+                        stage.targetTwr = Math.Max(stage.targetTwr, working.First(s => s.includeInOp).targetTwr);
+                    float floor = MissionPlan.MinimumDv(missionMode, i, active.Count, budget);
+                    if (launch && stage.original != null) floor = Math.Max(floor, stage.original.Dv);
+                    if (i == merge)
+                    {
+                        stage.targetTwr = Math.Max(stage.targetTwr, active[merge].targetTwr);
+                        floor += MissionPlan.MinimumDv(missionMode, i + 1, active.Count, budget);
+                    }
+                    if (stage.lockDv)
+                    {
+                        if (!(stage.targetDv >= floor)) { valid = false; break; }
+                    }
+                    else
+                    {
+                        adjustable.Add(stage);
+                        floors.Add(floor);
+                    }
                 }
-
-                for (int i = candidateOpt.Count - 1; i >= keptCount; i--)
-                    candidate.Remove(candidateOpt[i]);
-                candidateOpt = candidate.Where(s => s.includeInOp && !s.lockDv).ToList();
-                float candidateDv = candidateOpt.Sum(s => s.targetDv);
-                if (candidateOpt.Count > 1)
+                if (!valid || adjustable.Count == 0 || floors.Sum() > freeDv) continue;
+                hasBudget = true;
+                float seedTotal = adjustable.Sum(s => s.targetDv);
+                if (!(seedTotal > 0f)) continue;
+                float remaining = freeDv;
+                for (int i = 0; i < adjustable.Count - 1; i++)
                 {
-                    yield return CoOptimizeStages(candidateOpt, candidate, candidateDv);
-                    if (optimizationCancelled || editorStages != stageList || start != ComputeStageSignature()) yield break;
-                    if (!candidateOpt.All(s => s.targetDv >= AutoStageOptimizer.MinStageDv)) continue;
+                    adjustable[i].targetDv = Math.Min(remaining, freeDv * (adjustable[i].targetDv / seedTotal));
+                    remaining -= adjustable[i].targetDv;
                 }
-
+                adjustable.Last().targetDv = remaining;
+                if (adjustable.Count > 1)
+                {
+                    var run = new AutoStageOptimizer.Run(adjustable, _ => GetTotalWeight(candidate), floors.ToArray());
+                    while (!run.Finished)
+                    {
+                        if (optimizationCancelled || editorStages != stageList || start != ComputeStageSignature()) yield break;
+                        run.Step(400);
+                        optimizationProgress = run.Progress;
+                        yield return null;
+                    }
+                    if (!run.HasValidResult) continue;
+                }
                 float mass = GetTotalWeight(candidate);
                 if (!(mass > 0f && mass < 1e6f)) continue;
-                // Rebuild the selected proposal in original stage order, then solve it once so
-                // preview statistics match the plan that ApplyRecommendation will install.
-                // Rebuild the selected proposal in original stage order. GetTotalWeight solves
-                // the copied stages again, so the preview uses the exact post-apply values.
-                var aligned = sourceStages.Select(s => s.Copy()).ToArray();
-                for (int i = 0; i < sourceStages.Count; i++)
+                var solved = working.Where(s => s.includeInOp).ToList();
+                if (Math.Abs(solved.Sum(s => s.trueDv) - budget) > 0.05f ||
+                    working.Any(s => !(s.trueTwr >= s.targetTwr) || (s.filterT && s.engineQty > s.qtyFilter)) ||
+                    adjustable.Where((s, i) => !(s.trueDv + 0.001f >= floors[i])).Any()) continue;
+                if (!MissionPlan.IsFeasible(missionMode, solved.Select(s => (double)s.trueTwr).ToArray(), MinimumLaunchTwr))
                 {
-                    StageConfig source = sourceStages[i];
-                    if (!source.includeInOp || source.lockDv) continue;
-                    int optIndex = optimizable.IndexOf(source);
-                    if (optIndex < keptCount)
-                    {
-                        StageConfig solved = candidateOpt[optIndex];
-                        aligned[i].targetDv = solved.targetDv;
-                        aligned[i].targetTwr = solved.targetTwr;
-                        aligned[i].constrainOp = solved.constrainOp;
-                        aligned[i].MatchEnvironment(solved);
-                    }
-                    else aligned[i].targetDv = 0f;
+                    launchFailure |= ground && solved[0].trueTwr < MinimumLaunchTwr;
+                    continue;
                 }
-                float alignedMass = GetTotalWeight(aligned.ToList());
-                if (!(alignedMass > 0f && alignedMass < 1e6f)) continue;
                 hasFeasible = true;
-                if (alignedMass >= originalMass - 0.0001f) continue;
-                found.Add(new Recommendation { Stages = aligned, Removed = aligned.Select(s => s.includeInOp && !s.lockDv && s.targetDv <= 0f).ToArray(), Mass = alignedMass, BaselineMass = originalMass, ActiveStages = aligned.Count(s => s.targetDv > 0f) });
+                if (comparable && mass >= currentTotalMass - 0.0001f) continue;
+                found.Add(new Recommendation
+                {
+                    Stages = candidate.ToArray(), Removed = removed, Mass = mass,
+                    BaselineMass = comparable ? currentTotalMass : 0f, ActiveStages = working.Count
+                });
                 yield return null;
             }
-
             if (optimizationCancelled || editorStages != stageList || start != ComputeStageSignature()) yield break;
-            recommendations.Clear();
             if (found.Count == 0)
             {
-                optimizationMessage = !hasFeasible
-                    ? Localizer.Format("#LOC_SHIPENGOP_optimizeNoFeasible")
-                    : Localizer.Format("#LOC_SHIPENGOP_optimizeNoCandidate");
+                if (hasFeasible) SetStatus("#LOC_SHIPENGOP_optimizeNoCandidate");
+                else if (!hasBudget) SetStatus("#LOC_SHIPENGOP_optimizeInvalidDv");
+                else if (launchFailure) optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_missionLaunchTwrFail", MinimumLaunchTwr.ToString("F1"));
+                else SetStatus("#LOC_SHIPENGOP_optimizeNoFeasible");
                 yield break;
             }
-
             recommendations.AddRange(found.OrderBy(r => r.Mass).ThenByDescending(r => r.ActiveStages));
             selectedRecommendation = 0;
-            optimizationMessage = string.Empty;
-            recommendationSignature = ComputeStageSignature();
+        }
+
+        private static bool CanMerge(StageConfig stage)
+        {
+            return stage.includeInOp && !stage.lockDv && !stage.lockEngine && !stage.lockTwr &&
+                !stage.keepEngine && !stage.manualMode;
         }
 
         private static void ApplyRecommendation(Recommendation recommendation)
         {
-            if (recommendation == null || recommendation.Stages == null || recommendation.Stages.Length != stageList.Count) return;
+            if (recommendation == null || recommendationSignature != ComputeStageSignature() ||
+                recommendation.Stages.Length != stageList.Count) return;
             for (int i = 0; i < stageList.Count; i++)
             {
                 StageConfig current = stageList[i];
                 StageConfig proposed = recommendation.Stages[i];
-                if (!current.includeInOp || current.lockDv) continue;
+                current.MatchEnvironment(proposed);
+                if (!current.includeInOp) continue;
+                current.includeInOp = proposed.includeInOp;
                 current.targetDv = proposed.targetDv;
                 current.targetTwr = proposed.targetTwr;
                 current.constrainOp = proposed.constrainOp;
-                current.MatchEnvironment(proposed);
+                current.strictMode = proposed.strictMode;
             }
             cachedSignature = null;
             resultSignature = ComputeStageSignature();
@@ -1145,10 +1226,12 @@ namespace ShipEngineOptimization
                 hash = hash * 31 + targetTotalDv.GetHashCode();
                 hash = hash * 31 + perStageTwr.GetHashCode();
                 hash = hash * 31 + simplifyStages.GetHashCode();
+                hash = hash * 31 + (int)missionMode;
 
                 for (int i = 0; i < stageList.Count; i++)
                 {
                     StageConfig stage = stageList[i];
+                    hash = hash * 31 + (stage.original?.GetHashCode() ?? 0);
                     hash = hash * 31 + stage.targetDv.GetHashCode();
                     hash = hash * 31 + stage.targetTwr.GetHashCode();
                     hash = hash * 31 + stage.additionalMass.GetHashCode();
@@ -1175,6 +1258,12 @@ namespace ShipEngineOptimization
 
         private static void RefreshStageSummaryCache()
         {
+            // 计算顺序的第一个元素是界面最下方的起飞级，必须在计算和签名之前固定。
+            if (missionMode == MissionPlan.Mode.GroundLaunch && stageList.Count > 0)
+            {
+                stageList[0].altitude = 0f;
+                stageList[0].useVacuum = false;
+            }
             int signature = ComputeStageSignature();
             if (signature == cachedSignature) return;
 
@@ -1217,6 +1306,7 @@ namespace ShipEngineOptimization
             {
                 var stage = mockStages[idx];
                 stage.payloadMass = payload;
+
                 if (stage.keepEngine && stage.targetDv > 0f)
                 {
                     if (upper == null || (stage.lockEngine && stage.engineName != upper.engineName))

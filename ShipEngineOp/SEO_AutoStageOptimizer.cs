@@ -37,6 +37,7 @@ namespace ShipEngineOptimization
             private readonly Func<List<StageConfig>, float> evaluate;
             private readonly float[] originalAllocation;
             private readonly float totalDv;
+            private readonly float[] floors;
             private readonly int stageCount;
             private readonly int seedCount;
             private readonly List<float[]> seeds;
@@ -84,12 +85,15 @@ namespace ShipEngineOptimization
                 }
             }
 
-            public Run(List<StageConfig> optimizingStages, Func<List<StageConfig>, float> evaluate)
+            public Run(List<StageConfig> optimizingStages, Func<List<StageConfig>, float> evaluate, float[] minimumDv = null)
             {
                 this.optimizingStages = optimizingStages;
                 this.evaluate = evaluate;
                 this.originalAllocation = ReadAllocations(optimizingStages);
                 this.stageCount = optimizingStages.Count;
+                floors = minimumDv == null ? Enumerable.Repeat(MinStageDv, stageCount).ToArray() : Clone(minimumDv);
+                if (floors.Length != stageCount || floors.Any(x => !(x >= MinStageDv && x < float.MaxValue)))
+                    throw new ArgumentException(nameof(minimumDv));
 
                 float sum = 0f;
                 for (int i = 0; i < originalAllocation.Length; i++) sum += originalAllocation[i];
@@ -98,7 +102,7 @@ namespace ShipEngineOptimization
                 this.seeds = new List<float[]>(CreateInitialCandidates(originalAllocation, stageCount, totalDv));
                 this.seedCount = seeds.Count;
 
-                if (stageCount <= 1 || !(totalDv >= MinStageDv * stageCount) || float.IsInfinity(totalDv)
+                if (stageCount <= 1 || !(totalDv >= floors.Sum()) || float.IsInfinity(totalDv)
                     || originalAllocation.Any(value => value < 0f))
                 {
                     Finished = true;
@@ -151,7 +155,7 @@ namespace ShipEngineOptimization
                     return;
                 }
 
-                current = Normalize(seeds[seedIndex], totalDv, stageCount);
+                current = Normalize(seeds[seedIndex], totalDv, floors);
                 currentWeight = EvaluateAllocation(current);
                 sweepIndex = 0;
                 pairIndex = 0;
@@ -175,10 +179,10 @@ namespace ShipEngineOptimization
                 int pair = pairIndex;
 
                 float pairTotal = current[pair] + current[pair + 1];
-                if (pairTotal <= 2f * MinStageDv) return;
+                if (pairTotal <= floors[pair] + floors[pair + 1]) return;
 
-                float lower = MinStageDv;
-                float upper = pairTotal - MinStageDv;
+                float lower = floors[pair];
+                float upper = pairTotal - floors[pair + 1];
                 const float phi = 0.6180339887498949f;
 
                 float a = upper - phi * (upper - lower);
@@ -215,7 +219,7 @@ namespace ShipEngineOptimization
                 if (bestPairWeight < currentWeight - WeightImprovement)
                 {
                     current[pair] = bestPair;
-                    current[pair + 1] = Math.Max(MinStageDv, pairTotal - bestPair);
+                    current[pair + 1] = Math.Max(floors[pair + 1], pairTotal - bestPair);
                     currentWeight = bestPairWeight;
                     sweepImproved = true;
                 }
@@ -231,8 +235,8 @@ namespace ShipEngineOptimization
                 float savedLeft = current[pair];
                 float savedRight = current[pair + 1];
 
-                current[pair] = Clamp(firstStageDv, MinStageDv, pairTotal - MinStageDv);
-                current[pair + 1] = Math.Max(MinStageDv, pairTotal - current[pair]);
+                current[pair] = Clamp(firstStageDv, floors[pair], pairTotal - floors[pair + 1]);
+                current[pair + 1] = Math.Max(floors[pair + 1], pairTotal - current[pair]);
 
                 float weight = EvaluateAllocation(current);
 
@@ -316,29 +320,27 @@ namespace ShipEngineOptimization
             return result;
         }
 
-        private static float[] Normalize(float[] input, float totalDv, int count)
+        private static float[] Normalize(float[] input, float totalDv, float[] floors)
         {
-            // Reserve each minimum before scaling. Put rounding residue on the largest
-            // component, not necessarily the last (which may already be at its floor).
-            double remaining = (double)totalDv - count * MinStageDv;
+            int count = floors.Length;
+            double remaining = totalDv - floors.Sum(x => (double)x);
             double excess = 0;
             int largest = 0;
             for (int i = 0; i < count; i++)
             {
-                excess += Math.Max(0, input[i] - MinStageDv);
-                if (input[i] > input[largest]) largest = i;
+                excess += Math.Max(0, input[i] - floors[i]);
+                if (input[i] - floors[i] > input[largest] - floors[largest]) largest = i;
             }
-
             float[] result = new float[count];
             double residue = totalDv;
             for (int i = 0; i < count; i++)
             {
                 if (i == largest) continue;
-                double share = excess > 0 ? Math.Max(0, input[i] - MinStageDv) / excess : 1d / count;
-                result[i] = (float)(MinStageDv + remaining * share);
+                double share = excess > 0 ? Math.Max(0, input[i] - floors[i]) / excess : 1d / count;
+                result[i] = (float)(floors[i] + remaining * share);
                 residue -= result[i];
             }
-            result[largest] = (float)Math.Max(MinStageDv, residue);
+            result[largest] = (float)Math.Max(floors[largest], residue);
             return result;
         }
 

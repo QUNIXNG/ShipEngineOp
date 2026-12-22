@@ -11,8 +11,29 @@ namespace ShipEngineOptimization
             public float Wet, Fuel, Dv, Twr;
         }
 
-        // fixedQty is used by the graph. A stage instead solves for the continuous engine
-        // count, rounds once, then holds either delta-v or TWR fixed at that integer count.
+        // 原船模式保留空罐，不按理论湿干比重建。可用燃料保守地限于该级实测消耗量。
+        internal static Point SolveFixed(double dry, double capacity, double exhaust, double thrustPerG,
+            double engineMass, double dv, double twr, int fixedCount)
+        {
+            if (!(dry > 0 && capacity > 0 && exhaust > 0 && thrustPerG > 0 && dv > 0 && twr > 0)) return default(Point);
+            double ratio = Math.Exp(dv / exhaust);
+            int count = fixedCount;
+            if (count == 0)
+            {
+                double margin = thrustPerG - twr * ratio * engineMass;
+                if (!(engineMass > 0 && margin > 0)) return default(Point);
+                double required = Math.Ceiling(twr * ratio * dry / margin);
+                if (!(required >= 1 && required <= int.MaxValue)) return default(Point);
+                count = (int)required;
+                dry += count * engineMass;
+            }
+            double wet = dry * ratio;
+            float actualTwr = (float)(count * thrustPerG / wet);
+            if (!(wet > dry && wet < float.MaxValue && wet - dry <= capacity + 0.00001 &&
+                actualTwr >= twr && actualTwr < float.MaxValue)) return default(Point);
+            return new Point { Engines = count, Wet = (float)wet, Fuel = (float)(wet - dry), Dv = (float)dv, Twr = actualTwr };
+        }
+
         internal static Point Solve(double payload, double engine, double thrust, double exhaust,
             double wdr, double gravity, double dv, double twr, bool lockTwr, bool strict,
             int fixedQty = 0, int minQty = 1)
