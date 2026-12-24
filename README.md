@@ -5,7 +5,7 @@ Kerbal Space Program 1.12.5 的编辑器辅助模组：给定载荷、目标 Δv
 ```
 游戏内名称：分级和发动机构型优化
 安装目录：  GameData/StagingEngineConfig
-程序集：    StagingEngineConfig.dll（2.2.1.0）
+程序集：    StagingEngineConfig.dll（2.2.2.0）
 ```
 
 本仓库是 [BComFly/ShipEngineOp](https://github.com/BComFly/ShipEngineOp) 的 fork：在 2.0.2 基础上换掉了自动分级算法、修正了逐级质量模型、加入计算缓存，详见[本 fork 的改动](#本-fork-的改动)。
@@ -29,7 +29,7 @@ Kerbal Space Program 1.12.5 的编辑器辅助模组：给定载荷、目标 Δv
 
 ## 安装
 
-1. 从 [v2.2.1 发布页](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.1) 下载 **ShipEngineOp-2.2.1.zip**，不要选源码包。
+1. 从 [v2.2.2 发布页](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.2) 下载 **ShipEngineOp-2.2.2.zip**，不要选源码包。
 2. 退出游戏。升级前把原来的 `GameData/StagingEngineConfig` 移到游戏目录外备份，以免旧语言文件残留。自定义过燃料配置的玩家请保留自己的改动。
 3. 将压缩包里的 `GameData` 合并到游戏根目录，确认插件路径是 `GameData/StagingEngineConfig/StagingEngineConfig.dll`。
 4. 启动游戏，在飞行器装配大楼或航天器机库打开分级窗口。
@@ -121,7 +121,7 @@ csc /nologo /target:library /platform:anycpu /optimize+ /langversion:latest `
 
 ## 版本
 
-当前发布版 [v2.2.1](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.1)，程序集版本为 `2.2.1.0`。
+当前发布版 [v2.2.2](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.2)，程序集版本为 `2.2.2.0`。
 
 ## 许可与来源
 

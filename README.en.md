@@ -5,7 +5,7 @@ A Kerbal Space Program 1.12.5 editor mod: given the payload, a target Δv, and a
 ```
 In-game name: Ship Engine Optimization
 Install as:   GameData/StagingEngineConfig
-Assembly:     StagingEngineConfig.dll (2.2.1.0)
+Assembly:     StagingEngineConfig.dll (2.2.2.0)
 ```
 
 A fork of [BComFly/ShipEngineOp](https://github.com/BComFly/ShipEngineOp): on top of 2.0.2 it replaces the automatic staging algorithm, fixes the per-stage mass model, and adds calculation caches.
@@ -29,7 +29,7 @@ A fork of [BComFly/ShipEngineOp](https://github.com/BComFly/ShipEngineOp): on to
 
 ## Install
 
-1. Download **ShipEngineOp-2.2.1.zip** from [v2.2.1](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.1), not a source archive.
+1. Download **ShipEngineOp-2.2.2.zip** from [v2.2.2](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.2), not a source archive.
 2. Quit KSP. When upgrading, move the old `GameData/StagingEngineConfig` outside the game folder to avoid stale language files. Keep any custom propellant settings.
 3. Merge the archive's `GameData` folder into the KSP root. Check for `GameData/StagingEngineConfig/StagingEngineConfig.dll`.
 4. Start KSP and open the staging window in the VAB or SPH.
@@ -121,7 +121,7 @@ Two things to watch:
 
 ## Version
 
-Current release: [v2.2.1](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.1), assembly version `2.2.1.0`.
+Current release: [v2.2.2](https://github.com/QUNIXNG/ShipEngineOp/releases/tag/v2.2.2), assembly version `2.2.2.0`.
 
 ## License and provenance
 

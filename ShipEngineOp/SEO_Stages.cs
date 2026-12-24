@@ -49,6 +49,7 @@ namespace ShipEngineOptimization
         internal float ReferencePressure => SEO_OptimizationCache.GetAtmosphere(planetNameStr, altitude);
         internal float fuelUsed;
 
+        internal string failureReason = string.Empty;
         // 不从候选库反查原船：径向、混装、限推发动机也使用 KSP 给出的整级性能。
         private void SolveOriginal()
         {
@@ -57,21 +58,40 @@ namespace ShipEngineOptimization
             stageWeight = float.MaxValue;
             ResetShipSpecs();
             if (row.EngineCount < 1 || !(row.FixedMass >= 0 && row.PropellantMass > 0 && row.Mass > row.PropellantMass) ||
-                planetNameStr != Planetarium.fetch.Home.bodyName || !(additionalMass >= 0f)) return;
+                planetNameStr != Planetarium.fetch.Home.bodyName || !(additionalMass >= 0f) ||
+                !(payloadMass > 0f && payloadMass < 1e6f)) return;
+            if (filterT && row.EngineCount > qtyFilter)
+            {
+                failureReason = Localizer.Format("#LOC_SHIPENGOP_originalCountFail", kspStage, row.EngineCount, qtyFilter);
+                return;
+            }
+            float twr = row.ReferenceTwr(ReferencePressure);
             if (payloadMass == row.CarriedMass && additionalMass == 0f && targetDv == row.Dv)
             {
+                if (!(twr >= targetTwr))
+                {
+                    failureReason = Localizer.Format("#LOC_SHIPENGOP_originalTwrFail", kspStage, twr.ToString("F3"), targetTwr.ToString("F3"));
+                    return;
+                }
                 stageWeight = row.Mass;
                 trueDv = row.Dv;
-                trueTwr = row.ReferenceTwr(ReferencePressure);
+                trueTwr = twr;
                 engineQty = row.EngineCount;
                 fuelUsed = row.PropellantMass;
                 return;
             }
             double exhaust = row.Dv / Math.Log(row.Mass / (double)(row.Mass - row.PropellantMass));
-            float twr = row.ReferenceTwr(ReferencePressure);
+            double dry = (double)payloadMass + additionalMass + row.FixedMass;
+            double wet = dry * Math.Exp(targetDv / exhaust);
+            if (wet - dry > row.PropellantMass + 0.00001)
+                failureReason = Localizer.Format("#LOC_SHIPENGOP_originalFuelFail", kspStage);
+            else if (wet > dry && !((float)(twr * row.Mass / wet) >= targetTwr))
+                failureReason = Localizer.Format("#LOC_SHIPENGOP_originalTwrFail", kspStage,
+                    (twr * row.Mass / wet).ToString("F3"), targetTwr.ToString("F3"));
             var point = StageMath.SolveFixed((double)payloadMass + additionalMass + row.FixedMass,
                 row.PropellantMass, exhaust, (double)twr * row.Mass / row.EngineCount, 0, targetDv, targetTwr, row.EngineCount);
             if (point.Engines == 0 || (filterT && point.Engines > qtyFilter)) return;
+            failureReason = string.Empty;
             engineQty = point.Engines;
             stageWeight = point.Wet;
             trueDv = point.Dv;
@@ -179,6 +199,7 @@ namespace ShipEngineOptimization
         public void GetBestEngine()
         {
             fuelUsed = 0f;
+            failureReason = string.Empty;
             if (original != null && lockEngine)
             {
                 SolveOriginal();

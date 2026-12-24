@@ -14,6 +14,12 @@ namespace ShipEngineOptimization
         {
             public int Index, Stage, EngineCount;
             public string EngineName = string.Empty;
+            public Dictionary<string, int> EngineCounts = new Dictionary<string, int>();
+            public string EngineSummary(Func<string, string> format = null)
+            {
+                if (EngineCounts.Count == 0) return (format == null ? EngineName : format(EngineName)) + " × " + EngineCount;
+                return string.Join(" + ", EngineCounts.Select(g => (format == null ? g.Key : format(g.Key)) + " × " + g.Value));
+            }
             public float Dv, Twr, Mass, PropellantMass, DvAsl, TwrAsl;
             public float CarriedMass, EngineMass;
             // 燃尽时留下、但不随上一级飞走的质量，含发动机、空罐、分离器等。
@@ -63,7 +69,9 @@ namespace ShipEngineOptimization
                     Index = result.Count, Stage = row.stage, Mass = row.startMass,
                     PropellantMass = row.startMass - row.endMass, EngineMass = parts.Sum(p => p.mass),
                     Dv = row.deltaVinVac, DvAsl = row.deltaVatASL, Twr = row.TWRVac, TwrAsl = row.TWRASL,
-                    EngineCount = parts.Count, EngineName = string.Join(" + ", parts.Select(p => p.partInfo?.title ?? p.name).Distinct())
+                    EngineCount = parts.Count, EngineName = string.Join(" + ", parts.Select(p => p.partInfo?.title ?? p.name).Distinct()),
+                    EngineCounts = parts.GroupBy(p => p.partInfo?.title ?? p.name ?? string.Empty)
+                        .ToDictionary(g => g.Key, g => g.Count())
                 });
             }
             // 拒绝模拟刷新期间的半套数据，不把缺级或海平面读数当成真空数据。

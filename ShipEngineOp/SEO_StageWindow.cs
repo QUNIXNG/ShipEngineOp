@@ -97,16 +97,17 @@ namespace ShipEngineOptimization
                 GUILayout.Label(previewRemoved ? "—" : (showResult ? FormatDelta(snapshot.Mass, newMass, "G3") : snapshot.Mass.ToString("G3")), GUILayout.Width(86f));
 
                 int newEngineCount = hasPreview ? preview.Stages[i].engineQty : (hasResult ? stageList[i].engineQty : 0);
-                string engineText = Shorten(snapshot.EngineName) + " × " + snapshot.EngineCount;
+                string engineText = snapshot.EngineSummary(Shorten);
                 if (showResult && newEngineCount > 0 && (newEngine != snapshot.EngineName || newEngineCount != snapshot.EngineCount))
-                    engineText += " → " + Shorten(newEngine) + " × " + newEngineCount;
+                    engineText += " → " + (planStage.lockEngine && planStage.original != null
+                        ? planStage.original.EngineSummary(Shorten) : Shorten(newEngine) + " × " + newEngineCount);
                 if (previewRemoved)
                 {
                     var plan = preview != null ? preview.Stages : stageList.ToArray();
                     var next = plan.Skip(i + 1).FirstOrDefault(s => s.targetDv > 0f);
                     engineText = next == null ? "—" : snapshot.Stage + " → " + next.kspStage;
                 }
-                GUILayout.Label(new GUIContent(engineText, detail), GUILayout.Width(190f));
+                GUILayout.Label(new GUIContent(engineText, snapshot.EngineSummary() + "\n" + detail), GUILayout.Width(190f));
                 GUILayout.EndHorizontal();
             }
 
@@ -811,6 +812,15 @@ namespace ShipEngineOptimization
             }
             var found = new List<Recommendation>();
             bool hasBudget = false, hasFeasible = false, launchFailure = false;
+            var failures = new Dictionary<int, string>();
+            Func<List<StageConfig>, float> evaluate = stages =>
+            {
+                float mass = GetTotalWeight(stages);
+                foreach (var stage in stages)
+                    if (!string.IsNullOrEmpty(stage.failureReason) && !failures.ContainsKey(stage.kspStage))
+                        failures.Add(stage.kspStage, stage.failureReason);
+                return mass;
+            };
             bool comparable = retrofit && source.All(s => s.original != null && s.includeInOp && s.additionalMass == 0f &&
                 s.planetNameStr == Planetarium.fetch.Home.bodyName) && SEO_Main.payload == source.Last().original.CarriedMass &&
                 Math.Abs(source[0].original.Mass - currentTotalMass) < 0.001f && Math.Abs(source.Sum(s => s.original.Dv) - budget) < 0.05f;
@@ -884,7 +894,7 @@ namespace ShipEngineOptimization
                 adjustable.Last().targetDv = remaining;
                 if (adjustable.Count > 1)
                 {
-                    var run = new AutoStageOptimizer.Run(adjustable, _ => GetTotalWeight(candidate), floors.ToArray());
+                    var run = new AutoStageOptimizer.Run(adjustable, _ => evaluate(candidate), floors.ToArray());
                     while (!run.Finished)
                     {
                         if (optimizationCancelled || editorStages != stageList || start != ComputeStageSignature()) yield break;
@@ -894,7 +904,7 @@ namespace ShipEngineOptimization
                     }
                     if (!run.HasValidResult) continue;
                 }
-                float mass = GetTotalWeight(candidate);
+                float mass = evaluate(candidate);
                 if (!(mass > 0f && mass < 1e6f)) continue;
                 var solved = working.Where(s => s.includeInOp).ToList();
                 if (Math.Abs(solved.Sum(s => s.trueDv) - budget) > 0.05f ||
@@ -920,6 +930,8 @@ namespace ShipEngineOptimization
                 if (hasFeasible) SetStatus("#LOC_SHIPENGOP_optimizeNoCandidate");
                 else if (!hasBudget) SetStatus("#LOC_SHIPENGOP_optimizeInvalidDv");
                 else if (launchFailure) optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_missionLaunchTwrFail", MinimumLaunchTwr.ToString("F1"));
+                else if (failures.Count > 0) optimizationMessage = Localizer.Format("#LOC_SHIPENGOP_originalFailures") + "\n" +
+                    string.Join("\n", failures.OrderBy(s => s.Key).Take(6).Select(s => s.Value));
                 else SetStatus("#LOC_SHIPENGOP_optimizeNoFeasible");
                 yield break;
             }
